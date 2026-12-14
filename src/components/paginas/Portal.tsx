@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { cambiarContrasena, salirPortal } from "@/app/acceso/acciones";
 import { marcarNovedadesPortal } from "@/app/acciones";
 import { eliminarDocumentoPortal, enviarMensajePortal, solicitarVerificacion, subirDocumentosPortal } from "@/app/portal/acciones";
@@ -16,29 +16,37 @@ import type { DatosPortal, DocumentoPortal, PasoPortal, TrabajoPortal } from "@/
 import { diferenciaDias, formato } from "@/lib/fechas";
 import { preferencias } from "../estado/preferencias";
 import { Logo } from "../shell/Logo";
-import { useOscuro } from "../shell/useOscuro";
+import { useOscuro, useTemaAplicado } from "../shell/useOscuro";
 import { Button, Campo, IconButton, Input, Textarea } from "../ui/base";
 import { Avatar, Badge, Card, EmptyState, GlifoFase, Monograma } from "../ui/display";
 import { Tabs, toast } from "../ui/feedback";
 import { Confirmar, Dialog, Popover, Tooltip } from "../ui/overlays";
 
-type Filtro = "abiertos" | "cerrados" | "todos";
+type Filtro = "abiertos" | "documentacion" | "dictamen" | "cerrados" | "todos";
 type Seccion = "seguimiento" | "documentos" | "mensajes";
 
 const clave = (t: { lista: string; id: number }) => `${t.lista}-${t.id}`;
 const tamanoLegible = (b: number) => (b < 1024 ? `${b} B` : b < 1024 * 1024 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const ACEPTA = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.tif,.tiff,.doc,.docx,.odt,.rtf,.txt,.xls,.xlsx,.ods,.csv,.ppt,.pptx,.zip,.7z,.rar,.xml,.dwg,.dxf,.msg,.eml";
 
+const cumple: Record<Filtro, (t: TrabajoPortal) => boolean> = {
+  abiertos: (t) => !cerrada(t.fase),
+  documentacion: (t) => t.abierto && t.fase === "subsanar",
+  dictamen: (t) => !!(t.dictamen?.numero || t.dictamen?.fecha),
+  cerrados: (t) => cerrada(t.fase),
+  todos: () => true,
+};
+
 export function Portal({ datos, trabajoInicial }: { datos: DatosPortal; trabajoInicial?: string }) {
+  useTemaAplicado();
   const [filtro, setFiltro] = useState<Filtro>("abiertos");
   const [q, setQ] = useState("");
   const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [solicitar, setSolicitar] = useState(false);
   const { trabajos, hoy, cliente } = datos;
-  const enCurso = trabajos.filter((t) => !cerrada(t.fase));
-  const cerrados = trabajos.length - enCurso.length;
-  const conDictamen = trabajos.filter((t) => t.dictamen?.numero || t.dictamen?.fecha).length;
-  const pendientesDoc = enCurso.filter((t) => t.fase === "subsanar").length;
+  const enCurso = trabajos.filter(cumple.abiertos);
+  const cuenta = (f: Filtro) => trabajos.filter(cumple[f]).length;
+  const pendientesDoc = cuenta("documentacion");
   const proxima = enCurso
     .filter((t) => t.vencimiento && t.vencimiento >= hoy)
     .sort((a, b) => a.vencimiento!.localeCompare(b.vencimiento!))[0];
@@ -46,7 +54,7 @@ export function Portal({ datos, trabajoInicial }: { datos: DatosPortal; trabajoI
   const visibles = useMemo(() => {
     const texto = q.trim().toLowerCase();
     return trabajos
-      .filter((t) => (filtro === "todos" ? true : filtro === "abiertos" ? !cerrada(t.fase) : cerrada(t.fase)))
+      .filter(cumple[filtro])
       .filter((t) => !texto || `${t.codigo} ${t.tipoFicha ?? ""} ${t.estado}`.toLowerCase().includes(texto))
       .sort((a, b) => Number(cerrada(a.fase)) - Number(cerrada(b.fase)) || (a.vencimiento ?? "9999").localeCompare(b.vencimiento ?? "9999"));
   }, [trabajos, filtro, q]);
@@ -57,8 +65,7 @@ export function Portal({ datos, trabajoInicial }: { datos: DatosPortal; trabajoI
     const t = trabajos.find((x) => (x.lista === lista && x.id === id) || (lista === "preacuerdos" && x.preacuerdoId === id));
     if (!t) return;
     const k = clave(t);
-    if (cerrada(t.fase) && filtro === "abiertos") setFiltro("todos");
-    if (!cerrada(t.fase) && filtro === "cerrados") setFiltro("todos");
+    if (!cumple[filtro](t)) setFiltro("todos");
     setQ("");
     setAbiertos((s) => new Set(s).add(k));
     requestAnimationFrame(() => document.getElementById(`t-${k}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -89,62 +96,66 @@ export function Portal({ datos, trabajoInicial }: { datos: DatosPortal; trabajoI
       <Cabecera datos={datos} onAbrir={irA} />
       <main id="portal" className="pb-seguro mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:py-10">
         <div className="space-y-8">
-          <section className="zona-marca esquina-margube relative overflow-hidden px-6 py-7 sm:px-8">
+          <section className="zona-marca esquina-margube relative overflow-hidden px-5 py-6 sm:px-8 sm:py-7">
             <div className="patron-aspa pointer-events-none absolute inset-y-0 right-0 w-1/2 opacity-60 [mask-image:linear-gradient(to_left,black,transparent)]" aria-hidden />
-            <div className="relative flex flex-wrap items-center gap-5">
-              <Monograma nombre={cliente.nombre} tamano={60} />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-ink-3">Hola, {datos.usuario.nombre.split(" ")[0]}</p>
-                <h1 className="medida text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{cliente.nombre}</h1>
-                <p className="mt-1.5 max-w-xl text-sm text-pretty text-ink-2">
-                  {enCurso.length > 0 ? (
-                    <>
-                      Tenemos <strong className="font-semibold text-ink">{enCurso.length} {enCurso.length === 1 ? "verificación en curso" : "verificaciones en curso"}</strong>
-                      {proxima && <> y la próxima fecha prevista es el <strong className="font-semibold text-ink">{formato.larga(proxima.vencimiento!)}</strong></>}.
-                      {pendientesDoc > 0 && <> {pendientesDoc === 1 ? "Una necesita" : `${pendientesDoc} necesitan`} documentación de vuestra parte.</>}
-                    </>
-                  ) : (
-                    "No hay verificaciones en curso en este momento."
-                  )}
-                </p>
+            <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center">
+              <div className="flex min-w-0 flex-1 items-center gap-4 sm:gap-5">
+                <Monograma nombre={cliente.nombre} tamano={56} className="max-sm:hidden" />
+                <div className="min-w-0">
+                  <h1 className="medida text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{cliente.nombre}</h1>
+                  <p className="mt-1.5 max-w-xl text-sm text-pretty text-ink-2">
+                    Hola, {datos.usuario.nombre.split(" ")[0]}.{" "}
+                    {enCurso.length > 0 ? (
+                      <>
+                        Tenemos <strong className="font-semibold text-ink">{enCurso.length} {enCurso.length === 1 ? "verificación en curso" : "verificaciones en curso"}</strong>
+                        {proxima && <> y la próxima fecha prevista es el <strong className="font-semibold text-ink">{formato.larga(proxima.vencimiento!)}</strong></>}.
+                      </>
+                    ) : (
+                      "No hay verificaciones en curso en este momento."
+                    )}
+                  </p>
+                </div>
               </div>
-              <Button variante="primario" icono={<FilePlus2 />} onClick={() => setSolicitar(true)}>Solicitar verificación</Button>
+              <Button variante="primario" icono={<FilePlus2 />} onClick={() => setSolicitar(true)} className="max-sm:w-full">Solicitar verificación</Button>
             </div>
+            {pendientesDoc > 0 && (
+              <button
+                type="button"
+                onClick={() => setFiltro("documentacion")}
+                className="relative mt-5 flex w-full items-center gap-2.5 rounded-md bg-white/10 px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/15"
+              >
+                <CircleAlert className="size-4 shrink-0 text-amber" aria-hidden />
+                <span className="min-w-0 flex-1">{pendientesDoc === 1 ? "Una verificación necesita" : `${pendientesDoc} verificaciones necesitan`} documentación de vuestra parte.</span>
+                <span className="shrink-0 font-medium">Ver</span>
+              </button>
+            )}
           </section>
 
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
-            {[
-              ["En curso", enCurso.length],
-              ["Pend. documentación", pendientesDoc],
-              ["Con dictamen", conDictamen],
-              ["Finalizados", cerrados],
-            ].map(([t, v]) => (
-              <div key={t} className="bg-surface px-4 py-4 sm:px-5">
-                <dt className="text-xs text-ink-3">{t}</dt>
-                <dd className="medida tabular mt-1 text-2xl font-semibold">{v}</dd>
-              </div>
-            ))}
-          </dl>
-
           <section aria-labelledby="trabajos-t" className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
               <h2 id="trabajos-t" className="mr-auto text-base font-semibold">Vuestras verificaciones</h2>
-              <div className="relative">
+              <div className="relative max-sm:w-full">
                 <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
-                <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por código o ficha…" aria-label="Buscar" className="w-56 pl-9" />
+                <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por código o ficha…" aria-label="Buscar" className="w-full pl-9 sm:w-64" />
               </div>
-              <Tabs<Filtro>
-                etiqueta="Filtrar"
-                compacto
-                valor={filtro}
-                onCambio={setFiltro}
-                pestanas={[
-                  { valor: "abiertos", etiqueta: "En curso", contador: enCurso.length },
-                  { valor: "cerrados", etiqueta: "Cerrados", contador: cerrados },
-                  { valor: "todos", etiqueta: "Todos", contador: trabajos.length },
-                ]}
-              />
             </div>
+            <Tabs<Filtro>
+              etiqueta="Filtrar verificaciones"
+              valor={filtro}
+              onCambio={setFiltro}
+              className="w-full [scrollbar-width:none] sm:w-auto"
+              pestanas={(
+                [
+                  ["abiertos", "En curso"],
+                  ["documentacion", "Pend. documentación"],
+                  ["dictamen", "Con dictamen"],
+                  ["cerrados", "Cerrados"],
+                  ["todos", "Todos"],
+                ] as const
+              )
+                .filter(([f]) => f === filtro || !["documentacion", "dictamen"].includes(f) || cuenta(f) > 0)
+                .map(([valor, etiqueta]) => ({ valor, etiqueta, contador: cuenta(valor) }))}
+            />
             {visibles.length === 0 ? (
               <Card>
                 <EmptyState icono={<Info />} titulo="No hay nada que mostrar" texto={q ? "Ningún trabajo coincide con la búsqueda." : "No hay trabajos en este apartado."} />
@@ -158,7 +169,7 @@ export function Portal({ datos, trabajoInicial }: { datos: DatosPortal; trabajoI
             )}
           </section>
 
-          <p className="flex items-start gap-2 text-xs text-ink-3">
+          <p className="flex max-w-prose items-start gap-2 text-xs text-ink-3">
             <Info className="mt-px size-3.5 shrink-0" aria-hidden />
             Abre un trabajo para ver en qué paso está, descargar o enviar documentación y escribir a vuestro equipo en Margube. Os avisaremos por correo de cada novedad.
           </p>
@@ -281,30 +292,42 @@ function Trabajo({ t, hoy, abierto, onAlternar }: { t: TrabajoPortal; hoy: strin
   const pideDocumentacion = t.abierto && t.fase === "subsanar";
   return (
     <li id={`t-${clave(t)}`} className={cn("scroll-mt-20 overflow-hidden rounded-lg border bg-surface", pideDocumentacion ? "border-amber/60" : "border-line")}>
-      <button type="button" onClick={onAlternar} aria-expanded={abierto} aria-controls={panel} className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 text-left hover:bg-surface-2 sm:px-5">
+      <button
+        type="button"
+        onClick={onAlternar}
+        aria-expanded={abierto}
+        aria-controls={panel}
+        className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3.5 text-left transition-colors duration-150 hover:bg-surface-2 sm:flex sm:gap-x-4 sm:px-5"
+      >
         <GlifoFase fase={t.fase} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{t.codigo}</span>
+        <span className="min-w-0 sm:flex-1">
+          <span className="block text-sm font-semibold sm:truncate">
+            <span aria-hidden><Codigo texto={t.codigo} /></span>
+            <span className="sr-only">{t.codigo}</span>
+          </span>
           <span className="block text-xs text-ink-3">
             {t.solicitud ? "Solicitud enviada, pendiente de revisar" : t.lista === "expedientes" ? "Expediente" : "Solicitud en preparación"}
             {t.tipoFicha && ` · Ficha ${t.tipoFicha}`}
           </span>
         </span>
-        {t.mensajes.length > 0 && (
-          <span className="flex items-center gap-1 text-xs text-ink-3" title={`${t.mensajes.length} mensajes`}>
-            <MessageSquare className="size-3.5" aria-hidden />
-            <span className="tabular">{t.mensajes.length}</span>
-            <span className="sr-only">mensajes</span>
-          </span>
-        )}
-        <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", fase.fondo, fase.texto)}>{FASE_CLIENTE[t.fase]}</span>
-        {t.dictamen?.fecha && <Badge tono="exito"><FileCheck2 className="size-3" aria-hidden /> Dictamen enviado</Badge>}
-        {dias !== null && (
-          <span className={cn("tabular text-xs", dias < 0 ? "font-semibold text-danger" : dias <= 5 ? "text-amber" : "text-ink-3")}>
-            {dias < 0 ? "Fecha prevista superada" : dias === 0 ? "Fecha prevista: hoy" : `Prevista: ${formato.corta(t.vencimiento!)}`}
-          </span>
-        )}
-        <ChevronDown className={cn("size-4 text-ink-3 transition-transform", abierto && "rotate-180")} aria-hidden />
+        <span className="order-4 col-span-2 col-start-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:order-none sm:shrink-0">
+          <ReglaPasos pasos={t.pasos} />
+          {t.mensajes.length > 0 && (
+            <span className="flex items-center gap-1 text-xs text-ink-3" title={`${t.mensajes.length} mensajes`}>
+              <MessageSquare className="size-3.5" aria-hidden />
+              <span className="tabular">{t.mensajes.length}</span>
+              <span className="sr-only">mensajes</span>
+            </span>
+          )}
+          <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", fase.fondo, fase.texto)}>{FASE_CLIENTE[t.fase]}</span>
+          {t.dictamen?.fecha && <Badge tono="exito"><FileCheck2 className="size-3" aria-hidden /> Dictamen enviado</Badge>}
+          {dias !== null && (
+            <span className={cn("tabular text-xs", dias < 0 ? "font-semibold text-danger" : dias <= 5 ? "text-amber" : "text-ink-3")}>
+              {dias < 0 ? "Fecha prevista superada" : dias === 0 ? "Fecha prevista: hoy" : `Prevista: ${formato.corta(t.vencimiento!)}`}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={cn("size-4 text-ink-3 transition-transform duration-200", abierto && "rotate-180")} aria-hidden />
       </button>
       <AnimatePresence initial={false}>
         {abierto && (
@@ -326,12 +349,13 @@ function Trabajo({ t, hoy, abierto, onAlternar }: { t: TrabajoPortal; hoy: strin
               <Tabs<Seccion>
                 etiqueta={`Secciones de ${t.codigo}`}
                 compacto
+                className="[scrollbar-width:none]"
                 valor={seccion}
                 onCambio={setSeccion}
                 pestanas={[
-                  { valor: "seguimiento", etiqueta: "Seguimiento", icono: <History /> },
-                  { valor: "documentos", etiqueta: "Documentos", icono: <FileText />, contador: t.documentos.length },
-                  { valor: "mensajes", etiqueta: "Mensajes", icono: <MessageSquare />, contador: t.mensajes.length || undefined },
+                  { valor: "seguimiento", etiqueta: "Seguimiento", icono: <History className="max-sm:hidden" /> },
+                  { valor: "documentos", etiqueta: "Documentos", icono: <FileText className="max-sm:hidden" />, contador: t.documentos.length },
+                  { valor: "mensajes", etiqueta: "Mensajes", icono: <MessageSquare className="max-sm:hidden" />, contador: t.mensajes.length || undefined },
                 ]}
               />
               <div role="tabpanel" aria-label={seccion}>
@@ -349,6 +373,44 @@ function Trabajo({ t, hoy, abierto, onAlternar }: { t: TrabajoPortal; hoy: strin
         )}
       </AnimatePresence>
     </li>
+  );
+}
+
+/** Código largo (PRE_20261209_RES020_N808_(NATURGY)): en móvil solo se parte tras los guiones bajos */
+function Codigo({ texto }: { texto: string }) {
+  const partes = texto.split("_");
+  return (
+    <>
+      {partes.map((p, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {i < partes.length - 1 ? `${p}_` : p}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** Regla compacta de pasos para la fila: una marca por paso, como la regla de plazos */
+function ReglaPasos({ pasos }: { pasos: PasoPortal[] }) {
+  const hechos = pasos.filter((p) => p.estado === "hecho").length;
+  const actual = pasos.find((p) => p.estado === "actual");
+  return (
+    <span className="flex items-center gap-0.5" title={actual ? `Paso ${hechos + 1} de ${pasos.length}: ${actual.nombre}` : `${hechos} de ${pasos.length} pasos`}>
+      {pasos.map((p) => (
+        <span
+          key={p.nombre}
+          className={cn(
+            "h-1.5 w-3 rounded-full",
+            p.estado === "hecho" && "bg-brand",
+            p.estado === "actual" && (p.espera ? "bg-amber-fill" : "bg-brand/40"),
+            (p.estado === "pendiente" || p.estado === "omitido") && "bg-line-strong",
+          )}
+          aria-hidden
+        />
+      ))}
+      <span className="sr-only">{actual ? `Paso ${hechos + 1} de ${pasos.length}: ${actual.nombre}` : `${hechos} de ${pasos.length} pasos completados`}</span>
+    </span>
   );
 }
 
@@ -377,7 +439,7 @@ function Pasos({ pasos }: { pasos: PasoPortal[] }) {
               <span className="sr-only">: {p.estado === "hecho" ? "completado" : p.estado === "actual" ? "en este paso" : p.estado === "omitido" ? "no se realizará" : "pendiente"}</span>
             </span>
             {p.fecha && <span className="tabular block text-xs text-ink-3">{formato.corta(p.fecha)}</span>}
-            {p.nota && <span className="block text-xs font-medium text-amber">{p.nota}</span>}
+            {p.nota && <span className={cn("block text-xs font-medium", p.espera ? "text-amber" : "text-brand")}>{p.nota}</span>}
             {!p.fecha && !p.nota && p.estado === "actual" && <span className="block text-xs text-brand">En este paso</span>}
           </span>
         </li>

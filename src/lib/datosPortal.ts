@@ -16,6 +16,8 @@ export interface PasoPortal {
   fecha: FechaISO | null;
   estado: "hecho" | "actual" | "pendiente" | "omitido";
   nota?: string;
+  /** La nota es una espera (pausa o documentación pendiente) */
+  espera?: boolean;
 }
 
 export interface DocumentoPortal {
@@ -142,7 +144,7 @@ function calcularPasos(o: {
   const actual = hecho.indexOf(false);
   pasos.forEach((p, i) => (p.estado = hecho[i] ? "hecho" : o.fase === "descartado" ? "omitido" : i === actual ? "actual" : "pendiente"));
   if (o.fase === "descartado") pasos.push({ nombre: FASE_CLIENTE.descartado, fecha: null, estado: "hecho" });
-  else if (actual >= 0 && (o.fase === "subsanar" || o.fase === "parado")) pasos[actual].nota = FASE_CLIENTE[o.fase];
+  else if (actual >= 0 && (o.fase === "subsanar" || o.fase === "parado")) Object.assign(pasos[actual], { nota: FASE_CLIENTE[o.fase], espera: true });
   else if (actual === 2 && o.esExpediente) pasos[actual].nota = o.estadoValor === "en_verificacion" ? "En curso" : "En planificación";
   return pasos;
 }

@@ -25,17 +25,7 @@ import { Dialog, Popover, Tooltip, useMediaQuery } from "../ui/overlays";
 import { Logo } from "./Logo";
 import { listaDeRuta, seccionActiva, seccionesPara } from "./navegacion";
 import { PaletaComandos } from "./PaletaComandos";
-import { useOscuro } from "./useOscuro";
-
-/** Aplica el tema elegido (el script del <head> ya lo aplicó antes de pintar) */
-function useTemaAplicado() {
-  const tema = usePreferencia((p) => p.tema);
-  const oscuroSistema = useMediaQuery("(prefers-color-scheme: dark)");
-  useEffect(() => {
-    const oscuro = tema === "oscuro" || (tema === "sistema" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    document.documentElement.dataset.theme = oscuro ? "dark" : "light";
-  }, [tema, oscuroSistema]);
-}
+import { useOscuro, useTemaAplicado } from "./useOscuro";
 
 /** Atajos globales: Ctrl/⌘+K abre la paleta; N crea un elemento */
 function useAtajos(pathname: string, puedeCrear: boolean) {
