@@ -1,10 +1,10 @@
-// Esquema de datos que replica las dos listas de SharePoint:
-//   - "Seguimiento Verificación"                   -> SeguimientoVerificacion
-//   - "Seguimiento de solicitudes de preacuerdo"   -> SeguimientoPreacuerdo
-//
-// Los campos de opción se guardan como texto (igual que en SharePoint); los valores
-// permitidos están definidos y validados en src/lib/listas.ts.
-// Los campos de persona apuntan a la tabla Persona (equivalente a los usuarios del sitio).
+// Módulo «Verificación de Ahorro Energético».
+// Sustituye a las listas de SharePoint «Seguimiento de solicitudes de preacuerdo»
+// y «Seguimiento Verificación»:
+//   - Preacuerdo  : solicitud, PRE y oferta del CRM hasta la confirmación.
+//   - Expediente  : verificación, revisión técnica, dictamen y facturación.
+// Un preacuerdo con la oferta firmada y la confirmación de paso a verificación
+// genera su expediente automáticamente (src/lib/automatizaciones.ts).
 
 generator client {
   provider = "prisma-client"
@@ -15,166 +15,327 @@ datasource db {
   provider = "postgresql"
 }
 
-/// Personas que pueden asignarse en los campos de tipo persona.
-model Persona {
-  id     Int     @id @default(autoincrement())
-  nombre String  @db.VarChar(255)
-  email  String? @unique @db.VarChar(255)
+// ─── Enumeraciones ──────────────────────────────────────────
 
-  verificacionesComoVerificador SeguimientoVerificacion[] @relation("VerificacionVerificadores")
-  verificacionesComoRevisor     SeguimientoVerificacion[] @relation("VerificacionRevisorTecnico")
-  preacuerdosAsignados          SeguimientoPreacuerdo[]   @relation("PreacuerdoAsignadoA")
-
-  @@map("persona")
+enum Rol {
+  admin
+  coordinacion
+  verificador
+  revisor
+  cliente
 }
 
-/// Lista "Seguimiento Verificación"
-model SeguimientoVerificacion {
-  id                          Int       @id @default(autoincrement())
-  /// Title
-  title                       String    @db.VarChar(255)
-  /// clientes (opción)
-  clientes                    String?   @db.VarChar(255)
-  /// Numero de Expediente
-  numeroExpediente            String?   @map("numero_expediente") @db.VarChar(255)
-  /// Verificador@ (personas, varias)
-  verificadores               Persona[] @relation("VerificacionVerificadores")
-  /// Fecha entrada
-  fechaEntrada                DateTime? @map("fecha_entrada") @db.Date
-  /// Fecha vencimiento
-  fechaVencimiento            DateTime? @map("fecha_vencimiento") @db.Date
-  /// Horas previstas
-  horasPrevistas              Float?    @map("horas_previstas")
-  /// Progreso (opción)
-  progreso                    String?   @db.VarChar(255)
-  /// Horas realizadas
-  horasRealizadas             Float?    @map("horas_realizadas")
-  /// Nº dictamen
-  numeroDictamen              Float?    @map("numero_dictamen")
-  /// Revisor@ Técnic@ (persona, una)
-  revisorTecnicoId            Int?      @map("revisor_tecnico_id")
-  revisorTecnico              Persona?  @relation("VerificacionRevisorTecnico", fields: [revisorTecnicoId], references: [id], onDelete: SetNull)
-  /// Revisión Técnica (sí/no)
-  revisionTecnica             Boolean   @default(false) @map("revision_tecnica")
-  /// Fecha de Envio
-  fechaEnvio                  DateTime? @map("fecha_envio") @db.Date
-  /// Resultado (opción)
-  resultado                   String?   @db.VarChar(255)
-  /// EQUIPO (opción)
-  equipo                      String?   @db.VarChar(255)
-  /// IMPORTE
-  importe                     String?   @db.VarChar(255)
-  /// Nº de Factura
-  numeroFactura               String?   @map("numero_factura") @db.VarChar(255)
-  /// Prioridad. (opción)
-  prioridad                   String?   @db.VarChar(255)
-  /// Fecha de inicio
-  fechaInicio                 DateTime? @map("fecha_inicio") @db.Date
-  /// Tipo ficha
-  tipoFicha                   String?   @map("tipo_ficha") @db.VarChar(255)
-  /// Fecha FINALIZADO (verificación)
-  fechaFinalizadoVerificacion DateTime? @map("fecha_finalizado_verificacion") @db.Date
-  /// DiasTrabajo
-  diasTrabajo                 Float?    @map("dias_trabajo")
-  /// FechaFinPrevista
-  fechaFinPrevista            DateTime? @map("fecha_fin_prevista") @db.Date
-  /// DiasPausados
-  diasPausados                Float?    @default(0) @map("dias_pausados")
-  /// FechaPausa
-  fechaPausa                  DateTime? @map("fecha_pausa") @db.Date
-  /// AsignadoNotificado
-  asignadoNotificado          String?   @map("asignado_notificado") @db.VarChar(255)
-  /// ProgresoNotificado
-  progresoNotificado          String?   @map("progreso_notificado") @db.VarChar(255)
-  /// ClienteCompartidoId
-  clienteCompartidoId         String?   @map("cliente_compartido_id") @db.VarChar(255)
+enum EstadoPreacuerdo {
+  no_iniciado
+  en_curso
+  pend_subsanar
+  parado
+  no_continua
+  finalizado
+}
 
-  creado      DateTime @default(now()) @map("creado")
-  modificado  DateTime @updatedAt @map("modificado")
+enum OfertaCrm {
+  pendiente
+  enviada
+  firmada
+  rechazada
+}
+
+enum AcuerdoEstado {
+  pendiente
+  enviado
+  firmado
+}
+
+enum Confirmacion {
+  pendiente
+  confirmado
+}
+
+enum Equipo {
+  pais_vasco
+  alicante
+  madrid
+}
+
+enum EstadoExpediente {
+  pend_inicio
+  planificacion_tecnica
+  en_verificacion
+  pend_subsanar
+  parado
+  finalizado
+  dictamen_enviado
+  no_dictamen_posible
+  desestimado
+}
+
+enum ResultadoDictamen {
+  favorable
+  desfavorable
+  fav_inexistente_no_imp
+  no_dictamen
+}
+
+enum Entidad {
+  preacuerdo
+  expediente
+}
+
+enum AmbitoSesion {
+  panel
+  portal
+}
+
+enum EstadoCorreo {
+  no_aplica
+  pendiente
+  enviado
+  error
+  sin_smtp
+}
+
+// ─── Catálogo de clientes ───────────────────────────────────
+
+/// Catálogo único de clientes. `alias` guarda otras grafías vistas en SharePoint
+/// (EFFIC, MANCAE…) para deduplicar al importar.
+model Cliente {
+  id     Int      @id @default(autoincrement())
+  nombre String   @unique @db.VarChar(255)
+  alias  String[] @default([])
+  activo Boolean  @default(true)
+  creado DateTime @default(now())
+
+  preacuerdos Preacuerdo[]
+  expedientes Expediente[]
+  usuarios    Usuario[]
+
+  @@map("cliente")
+}
+
+// ─── Usuarios, sesiones y permisos ──────────────────────────
+
+/// Empleados (admin, coordinación, verificadores, revisores) y usuarios de cliente.
+/// Sin contraseña no se puede iniciar sesión (p. ej. personas importadas de SharePoint).
+model Usuario {
+  id               Int       @id @default(autoincrement())
+  nombre           String    @db.VarChar(255)
+  email            String?   @unique @db.VarChar(255)
+  hashContrasena   String?   @map("hash_contrasena") @db.VarChar(255)
+  rol              Rol       @default(verificador)
+  activo           Boolean   @default(true)
+  /// Solo para el rol «cliente»: empresa cuyos datos puede ver
+  clienteId        Int?      @map("cliente_id")
+  cliente          Cliente?  @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  intentosFallidos Int       @default(0) @map("intentos_fallidos")
+  bloqueadoHasta   DateTime? @map("bloqueado_hasta")
+  ultimoAcceso     DateTime? @map("ultimo_acceso")
+  /// Token secreto de la suscripción iCal (Outlook «Agregar calendario desde Internet»)
+  tokenCalendario  String?   @unique @map("token_calendario") @db.VarChar(64)
+  creado           DateTime  @default(now())
+
+  sesiones               Sesion[]
+  preacuerdosAsignados   Preacuerdo[]   @relation("PreacuerdoAsignados")
+  expedientesVerificador Expediente[]   @relation("ExpedienteVerificadores")
+  expedientesRevisor     Expediente[]   @relation("ExpedienteRevisor")
+  notificaciones         Notificacion[]
+  comentarios            Comentario[]
+  adjuntos               Adjunto[]
+  cambiosEstado          HistorialEstado[]
+  eventosOutlook         EventoOutlook[]
+
+  @@map("usuario")
+}
+
+/// Sesión iniciada. El navegador guarda un token aleatorio; aquí solo su SHA-256.
+model Sesion {
+  id        String       @id @db.VarChar(64)
+  usuarioId Int          @map("usuario_id")
+  usuario   Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  ambito    AmbitoSesion
+  expira    DateTime
+  creado    DateTime     @default(now())
+
+  @@index([usuarioId])
+  @@map("sesion")
+}
+
+// ─── Preacuerdos ────────────────────────────────────────────
+
+model Preacuerdo {
+  id                       Int               @id @default(autoincrement())
+  /// PRE_AAAAMMDD_FICHA_REF_(CLIENTE)
+  codigo                   String            @unique @db.VarChar(255)
+  clienteId                Int?              @map("cliente_id")
+  cliente                  Cliente?          @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  descripcion              String?           @db.Text
+  notas                    String?           @db.Text
+  estado                   EstadoPreacuerdo  @default(no_iniciado)
+  /// Momento en que entró en el estado actual (badge «Pend. subsanar ±3 días»)
+  estadoDesde              DateTime          @default(now()) @map("estado_desde")
+  /// 0 (la más alta) a 3
+  prioridad                Int?              @db.SmallInt
+  etiquetas                String[]          @default([])
+  fechaEntrada             DateTime?         @default(dbgenerated("CURRENT_DATE")) @map("fecha_entrada") @db.Date
+  fechaInicio              DateTime?         @map("fecha_inicio") @db.Date
+  fechaVencimiento         DateTime?         @map("fecha_vencimiento") @db.Date
+  fechaEnvioPre            DateTime?         @map("fecha_envio_pre") @db.Date
+  asignados                Usuario[]         @relation("PreacuerdoAsignados")
+  ofertaCrm                OfertaCrm         @default(pendiente) @map("oferta_crm")
+  fechaOfertaFirmada       DateTime?         @map("fecha_oferta_firmada") @db.Date
+  acuerdoEstado            AcuerdoEstado?    @map("acuerdo_estado")
+  acuerdoRef               String?           @map("acuerdo_ref") @db.VarChar(255)
+  confirmacionVerificacion Confirmacion      @default(pendiente) @map("confirmacion_verificacion")
+  /// Expediente generado a partir de este preacuerdo (la clave ajena está en expediente.preacuerdo_id)
+  expediente               Expediente?
+
+  creado      DateTime     @default(now())
+  modificado  DateTime     @updatedAt
   adjuntos    Adjunto[]
   comentarios Comentario[]
 
-  @@map("seguimiento_verificacion")
+  @@index([clienteId])
+  @@index([estado])
+  @@map("preacuerdo")
 }
 
-/// Lista "Seguimiento de solicitudes de preacuerdo"
-model SeguimientoPreacuerdo {
-  id                           Int       @id @default(autoincrement())
-  /// Elemento de trabajo (Title)
-  title                        String    @db.VarChar(255)
-  /// Descripción (texto largo)
-  descripcion                  String?   @db.Text
-  /// Progreso (opción)
-  progreso                     String?   @default("No iniciado") @db.VarChar(255)
-  /// Fecha de entrada (por defecto hoy)
-  fechaEntrada                 DateTime? @default(dbgenerated("CURRENT_DATE")) @map("fecha_entrada") @db.Date
-  /// Fecha de vencimiento
-  fechaVencimiento             DateTime? @map("fecha_vencimiento") @db.Date
-  /// Asignado a (personas, varias)
-  asignadoA                    Persona[] @relation("PreacuerdoAsignadoA")
-  /// Notas (texto largo)
-  notas                        String?   @db.Text
-  /// Acuerdo (texto)
-  acuerdoTexto                 String?   @map("acuerdo_texto") @db.VarChar(255)
-  /// Acuerdo (opción)
-  acuerdoOpcion                String?   @map("acuerdo_opcion") @db.VarChar(255)
-  /// Cliente (opción)
-  cliente                      String?   @db.VarChar(255)
-  /// Prioridad (opción)
-  prioridad                    String?   @db.VarChar(255)
-  /// Presupuesto CRM Expediente (opción)
-  presupuestoCrmExpediente     String?   @map("presupuesto_crm_expediente") @db.VarChar(255)
-  /// Fecha de envío PRE
-  fechaEnvioPre                DateTime? @map("fecha_envio_pre") @db.Date
-  /// Fecha oferta firmada
-  fechaOfertaFirmada           DateTime? @map("fecha_oferta_firmada") @db.Date
-  /// CONFIRMACION PASO VERIFICACION (opción)
-  confirmacionPasoVerificacion String?   @map("confirmacion_paso_verificacion") @db.VarChar(255)
-  /// Fecha de inicio
-  fechaInicio                  DateTime? @map("fecha_inicio") @db.Date
+// ─── Expedientes ────────────────────────────────────────────
 
-  creado      DateTime @default(now()) @map("creado")
-  modificado  DateTime @updatedAt @map("modificado")
+model Expediente {
+  id                 Int                @id @default(autoincrement())
+  /// Código del preacuerdo sin «PRE_»
+  numeroExpediente   String             @unique @map("numero_expediente") @db.VarChar(255)
+  /// Único: un preacuerdo genera como mucho un expediente. Nulo en históricos sin vínculo.
+  preacuerdoId       Int?               @unique @map("preacuerdo_id")
+  preacuerdo         Preacuerdo?        @relation(fields: [preacuerdoId], references: [id], onDelete: SetNull)
+  clienteId          Int?               @map("cliente_id")
+  cliente            Cliente?           @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+  equipo             Equipo?
+  /// RES020, TER040… (se extrae del número)
+  tipoFicha          String?            @map("tipo_ficha") @db.VarChar(32)
+  verificadores      Usuario[]          @relation("ExpedienteVerificadores")
+  revisorTecnicoId   Int?               @map("revisor_tecnico_id")
+  revisorTecnico     Usuario?           @relation("ExpedienteRevisor", fields: [revisorTecnicoId], references: [id], onDelete: SetNull)
+  revisionTecnica    Boolean            @default(false) @map("revision_tecnica")
+  estado             EstadoExpediente   @default(pend_inicio)
+  estadoDesde        DateTime           @default(now()) @map("estado_desde")
+  prioridad          Int?               @db.SmallInt
+  fechaEntrada       DateTime?          @default(dbgenerated("CURRENT_DATE")) @map("fecha_entrada") @db.Date
+  fechaInicio        DateTime?          @map("fecha_inicio") @db.Date
+  fechaVencimiento   DateTime?          @map("fecha_vencimiento") @db.Date
+  horasPrevistas     Decimal?           @map("horas_previstas") @db.Decimal(8, 2)
+  horasRealizadas    Decimal?           @map("horas_realizadas") @db.Decimal(8, 2)
+  nDictamen          Int?               @map("n_dictamen")
+  fechaEnvioDictamen DateTime?          @map("fecha_envio_dictamen") @db.Date
+  resultado          ResultadoDictamen?
+  fechaFinalizado    DateTime?          @map("fecha_finalizado") @db.Date
+  importe            Decimal?           @db.Decimal(12, 2)
+  descuentoPct       Decimal?           @map("descuento_pct") @db.Decimal(5, 2)
+  nFactura           String?            @map("n_factura") @db.VarChar(255)
+  noFacturable       Boolean            @default(false) @map("no_facturable")
+  notasVerificador   String?            @map("notas_verificador") @db.Text
+  /// Días laborables contratados
+  diasTrabajo        Int?               @map("dias_trabajo")
+  diasPausados       Int                @default(0) @map("dias_pausados")
+  fechaPausa         DateTime?          @map("fecha_pausa") @db.Date
+
+  creado      DateTime     @default(now())
+  modificado  DateTime     @updatedAt
   adjuntos    Adjunto[]
   comentarios Comentario[]
 
-  @@map("seguimiento_preacuerdo")
+  @@index([clienteId])
+  @@index([estado])
+  @@index([revisorTecnicoId])
+  @@map("expediente")
 }
 
-/// Archivo adjunto a un elemento de cualquiera de las dos listas.
+// ─── Auditoría, comentarios y adjuntos ──────────────────────
+
+/// Cada cambio de estado de un preacuerdo o expediente
+model HistorialEstado {
+  id             Int      @id @default(autoincrement())
+  entidad        Entidad
+  entidadId      Int      @map("entidad_id")
+  estadoAnterior String?  @map("estado_anterior") @db.VarChar(64)
+  estadoNuevo    String   @map("estado_nuevo") @db.VarChar(64)
+  usuarioId      Int?     @map("usuario_id")
+  usuario        Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+  /// Nombre de quien hizo el cambio (o «Automatización»), por si el usuario se borra
+  usuarioNombre  String   @map("usuario_nombre") @db.VarChar(255)
+  fecha          DateTime @default(now())
+
+  @@index([entidad, entidadId])
+  @@map("historial_estado")
+}
+
+model Comentario {
+  id     Int      @id @default(autoincrement())
+  texto  String   @db.Text
+  /// Nombre del autor en el momento de escribir
+  autor  String   @db.VarChar(255)
+  autorId Int?    @map("autor_id")
+  autorUsuario Usuario? @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  /// Mensaje de la conversación con el cliente (visible en su portal)
+  publico Boolean  @default(false)
+  creado DateTime @default(now())
+
+  expedienteId Int?        @map("expediente_id")
+  expediente   Expediente? @relation(fields: [expedienteId], references: [id], onDelete: Cascade)
+  preacuerdoId Int?        @map("preacuerdo_id")
+  preacuerdo   Preacuerdo? @relation(fields: [preacuerdoId], references: [id], onDelete: Cascade)
+
+  @@index([expedienteId])
+  @@index([preacuerdoId])
+  @@map("comentario")
+}
+
 model Adjunto {
-  id        Int      @id @default(autoincrement())
-  nombre    String   @db.VarChar(255)
-  tipoMime  String   @map("tipo_mime") @db.VarChar(255)
-  tamano    Int
-  contenido Bytes
-  creado    DateTime @default(now())
+  id             Int      @id @default(autoincrement())
+  nombre         String   @db.VarChar(255)
+  tipoMime       String   @map("tipo_mime") @db.VarChar(255)
+  tamano         Int
+  contenido      Bytes
+  /// Visible para el cliente en su portal (p. ej. el dictamen)
+  visibleCliente Boolean  @default(false) @map("visible_cliente")
+  subidoPorId    Int?     @map("subido_por_id")
+  subidoPor      Usuario? @relation(fields: [subidoPorId], references: [id], onDelete: SetNull)
+  creado         DateTime @default(now())
 
-  verificacionId Int?                     @map("verificacion_id")
-  verificacion   SeguimientoVerificacion? @relation(fields: [verificacionId], references: [id], onDelete: Cascade)
-  preacuerdoId   Int?                     @map("preacuerdo_id")
-  preacuerdo     SeguimientoPreacuerdo?   @relation(fields: [preacuerdoId], references: [id], onDelete: Cascade)
+  expedienteId Int?        @map("expediente_id")
+  expediente   Expediente? @relation(fields: [expedienteId], references: [id], onDelete: Cascade)
+  preacuerdoId Int?        @map("preacuerdo_id")
+  preacuerdo   Preacuerdo? @relation(fields: [preacuerdoId], references: [id], onDelete: Cascade)
 
-  @@index([verificacionId])
+  @@index([expedienteId])
   @@index([preacuerdoId])
   @@map("adjunto")
 }
 
-/// Comentario sobre un elemento de cualquiera de las dos listas.
-model Comentario {
-  id     Int      @id @default(autoincrement())
-  texto  String   @db.Text
-  autor  String   @db.VarChar(255)
-  creado DateTime @default(now())
+// ─── Notificaciones ─────────────────────────────────────────
 
-  verificacionId Int?                     @map("verificacion_id")
-  verificacion   SeguimientoVerificacion? @relation(fields: [verificacionId], references: [id], onDelete: Cascade)
-  preacuerdoId   Int?                     @map("preacuerdo_id")
-  preacuerdo     SeguimientoPreacuerdo?   @relation(fields: [preacuerdoId], references: [id], onDelete: Cascade)
+/// Aviso en la aplicación y, si procede, correo. `clave` evita repetir el mismo aviso
+/// (p. ej. una asignación se notifica una sola vez).
+model Notificacion {
+  id          Int          @id @default(autoincrement())
+  usuarioId   Int          @map("usuario_id")
+  usuario     Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  tipo        String       @db.VarChar(32)
+  clave       String       @db.VarChar(255)
+  entidad     Entidad
+  entidadId   Int          @map("entidad_id")
+  titulo      String       @db.VarChar(255)
+  texto       String       @db.Text
+  leida       Boolean      @default(false)
+  creado      DateTime     @default(now())
+  correo      EstadoCorreo @default(pendiente)
+  correoError String?      @map("correo_error") @db.Text
+  correoFecha DateTime?    @map("correo_fecha")
 
-  @@index([verificacionId])
-  @@index([preacuerdoId])
-  @@map("comentario")
+  @@unique([usuarioId, clave])
+  @@index([usuarioId, leida])
+  @@index([correo])
+  @@map("notificacion")
 }
 
 /// Festivos que no cuentan como días laborables en el cálculo de plazos.
@@ -183,4 +344,24 @@ model Festivo {
   nombre String   @default("") @db.VarChar(255)
 
   @@map("festivo")
+}
+
+/// Evento creado en el calendario de Outlook (Microsoft 365) de un usuario para un elemento.
+/// La firma resume el contenido: si no cambia, no se vuelve a escribir en Outlook.
+model EventoOutlook {
+  id          Int          @id @default(autoincrement())
+  usuarioId   Int          @map("usuario_id")
+  usuario     Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  entidad     Entidad
+  entidadId   Int          @map("entidad_id")
+  /// «vence» (fecha de fin) o «inicio»
+  tipo        String       @db.VarChar(16)
+  graphId     String?      @map("graph_id") @db.VarChar(512)
+  firma       String       @db.VarChar(64)
+  error       String?      @db.Text
+  actualizado DateTime     @updatedAt
+
+  @@unique([usuarioId, entidad, entidadId, tipo])
+  @@index([entidad, entidadId])
+  @@map("evento_outlook")
 }

@@ -15,7 +15,7 @@ import { ReglaPlazo } from "../ReglaPlazo";
 import { Button } from "../ui/base";
 import { Avatar, Card, CardHeader, EmptyState, GlifoFase, GrupoAvatares, PlazoBadge, PrioridadIndicador, ProgresoChip } from "../ui/display";
 
-const claseEnlace = "inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3.5 text-sm font-medium hover:bg-surface-2 [&_svg]:size-4";
+const claseEnlace = "inline-flex h-9 items-center gap-2 rounded-[18px_18px_6px_18px] border border-line-strong bg-surface px-3.5 text-sm font-medium hover:bg-surface-2 [&_svg]:size-4";
 
 function saludo(ahora: number) {
   const h = Number(new Intl.DateTimeFormat("es-ES", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Madrid" }).format(ahora));
@@ -29,7 +29,7 @@ function urgencia(p: Plazo) {
 }
 
 export function Inicio() {
-  const { items, hoy, ahora, plazoDe } = useDatos();
+  const { items, hoy, ahora, plazoDe, permisos } = useDatos();
   const abiertos = useMemo(() => items.filter((it) => !cerrada(it.fase)), [items]);
   const porLista = (l: ListaSlug) => abiertos.filter((it) => it.lista === l).length;
   const finSemana = sumarDias(inicioSemana(hoy), 6);
@@ -39,21 +39,23 @@ export function Inicio() {
 
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <section className="mb-8 flex flex-wrap items-end justify-between gap-6">
-        <div className="max-w-2xl">
+      <section className="zona-marca esquina-margube relative mb-8 flex flex-wrap items-end justify-between gap-6 overflow-hidden px-5 py-7 sm:px-8 sm:py-9">
+        {/* Aspa de la identidad Margube */}
+        <div className="patron-aspa pointer-events-none absolute inset-y-0 right-0 w-2/3 max-w-xl [mask-image:linear-gradient(to_left,black,transparent)]" aria-hidden />
+        <div className="relative max-w-2xl">
           <p className="text-sm text-ink-3 first-letter:uppercase">{formato.larga(hoy)}</p>
-          <h1 className="medida mt-1 text-2xl font-semibold tracking-tight" suppressHydrationWarning>
+          <h1 className="medida mt-1 text-2xl font-semibold tracking-tight sm:text-[2.5rem] sm:leading-[1.15]" suppressHydrationWarning>
             {saludo(ahora)}
           </h1>
           {items.length > 0 ? (
             <p className="mt-2 text-base text-pretty text-ink-2">
               Hay <span className="font-semibold text-ink">{abiertos.length} elementos abiertos</span>:{" "}
-              <Link href="/listas/seguimiento-verificacion" className="font-medium text-ink underline decoration-line-strong hover:decoration-brand">
-                {porLista("seguimiento-verificacion")} en Verificación
+              <Link href="/listas/expedientes" className="font-medium text-ink underline decoration-line-strong hover:decoration-brand">
+                {porLista("expedientes")} expedientes
               </Link>{" "}
               y{" "}
-              <Link href="/listas/seguimiento-preacuerdo" className="font-medium text-ink underline decoration-line-strong hover:decoration-brand">
-                {porLista("seguimiento-preacuerdo")} en Preacuerdo
+              <Link href="/listas/preacuerdos" className="font-medium text-ink underline decoration-line-strong hover:decoration-brand">
+                {porLista("preacuerdos")} preacuerdos
               </Link>
               . {venceHoy > 0 && <>{venceHoy === 1 ? "Uno vence hoy" : `${venceHoy} vencen hoy`}, </>}
               {estaSemana} {estaSemana === 1 ? "vence" : "vencen"} esta semana
@@ -70,14 +72,16 @@ export function Inicio() {
               )}
             </p>
           ) : (
-            <p className="mt-2 text-base text-ink-2">Las dos listas están vacías. Cree el primer elemento para empezar el seguimiento.</p>
+            <p className="mt-2 text-base text-ink-2">No hay expedientes ni preacuerdos todavía.</p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variante="primario" icono={<Plus />} onClick={() => ui$.nuevo()}>
-            Nuevo elemento
-          </Button>
-          <Link href="/listas/seguimiento-verificacion?vista=tablero" className={claseEnlace}>
+        <div className="relative flex flex-wrap gap-2">
+          {permisos.gestion && (
+            <Button variante="primario" icono={<Plus />} onClick={() => ui$.nuevo()}>
+              Nuevo elemento
+            </Button>
+          )}
+          <Link href="/listas/expedientes?vista=tablero" className={claseEnlace}>
             <Columns3 aria-hidden />
             Tablero
           </Link>
@@ -97,16 +101,18 @@ export function Inicio() {
           <EmptyState
             icono={<Inbox />}
             titulo="Todavía no hay elementos"
-            texto="Cuando cree elementos en Verificación o Preacuerdo, aquí verá sus plazos, la carga del equipo y lo que vence."
+            texto="Cuando haya expedientes o preacuerdos, aquí verás sus plazos, la carga del equipo y lo que vence."
             accion={
-              <Button variante="primario" icono={<Plus />} onClick={() => ui$.nuevo()}>
-                Nuevo elemento
-              </Button>
+              permisos.gestion ? (
+                <Button variante="primario" icono={<Plus />} onClick={() => ui$.nuevo()}>
+                  Nuevo elemento
+                </Button>
+              ) : undefined
             }
           />
         </Card>
       ) : (
-        <div className="grid gap-5 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <PlazosEnJuego abiertos={abiertos} className="lg:col-span-8" />
           <EstadoListas className="lg:col-span-4" />
           <CargaPersonas abiertos={abiertos} className="lg:col-span-7" />
@@ -124,7 +130,7 @@ function PlazosEnJuego({ abiertos, className }: { abiertos: Item[]; className?: 
   const lista = useMemo(
     () =>
       abiertos
-        .filter((it) => it.lista === "seguimiento-verificacion" && plazoDe(it).medible)
+        .filter((it) => it.lista === "expedientes" && plazoDe(it).medible)
         .sort((a, b) => urgencia(plazoDe(a)) - urgencia(plazoDe(b)))
         .slice(0, 6),
     [abiertos, plazoDe],
@@ -151,7 +157,7 @@ function PlazosEnJuego({ abiertos, className }: { abiertos: Item[]; className?: 
                 <button
                   type="button"
                   onClick={() => ui$.abrir(it.lista, it.id)}
-                  className="grid w-full gap-x-6 gap-y-2 px-5 py-3.5 text-left transition-colors hover:bg-surface-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
+                  className="grid w-full grid-cols-1 gap-x-6 gap-y-2 px-5 py-3.5 text-left transition-colors hover:bg-surface-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]"
                 >
                   <span className="min-w-0">
                     <span className="flex items-center gap-2">

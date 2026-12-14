@@ -1,8 +1,10 @@
 "use client";
 
-import { ArrowLeft, ClipboardCheck, Eye, Handshake, Inbox, Plus, Search } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, Handshake, Inbox, KeyRound, Pencil, Plus, Search, Settings2 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
+import { guardarClienteCatalogo } from "@/app/acciones";
+import type { ClienteCatalogo } from "@/lib/usuarios";
 import { cn } from "@/lib/cn";
 import { cerrada, LISTA_CORTA, type Item } from "@/lib/dominio";
 import { formato } from "@/lib/fechas";
@@ -13,7 +15,9 @@ import { CAMPO_CLIENTE, useDatos, type ClienteResumen } from "../estado/Datos";
 import { ui$ } from "../estado/preferencias";
 import { ReglaPlazo } from "../ReglaPlazo";
 import { Pagina } from "../shell/Pagina";
-import { Button } from "../ui/base";
+import { Button, Campo, Input, Switch } from "../ui/base";
+import { toast } from "../ui/feedback";
+import { Dialog } from "../ui/overlays";
 import { Avatar, Card, CardHeader, EmptyState, Monograma, PlazoBadge, ProgresoChip } from "../ui/display";
 import { Dropdown } from "../ui/overlays";
 
@@ -27,8 +31,8 @@ export function resumir(items: Item[], plazoDe: (it: Item) => Plazo) {
   return {
     abiertos: abiertos.length,
     cerrados: items.length - abiertos.length,
-    verificaciones: items.filter((it) => it.lista === "seguimiento-verificacion").length,
-    preacuerdos: items.filter((it) => it.lista === "seguimiento-preacuerdo").length,
+    verificaciones: items.filter((it) => it.lista === "expedientes").length,
+    preacuerdos: items.filter((it) => it.lista === "preacuerdos").length,
     vencidos,
     atencion,
     estado,
@@ -110,15 +114,99 @@ function FilaCliente({ cliente: c, activo, compacta, plazoDe }: { cliente: Clien
   );
 }
 
-export function Clientes() {
+export function Clientes({ catalogo }: { catalogo: ClienteCatalogo[] }) {
+  const [gestionar, setGestionar] = useState(false);
   return (
-    <Pagina titulo="Clientes" descripcion="Los clientes de las dos listas, unidos aunque se escriban distinto en cada una. Abra uno para ver su ficha.">
+    <Pagina
+      titulo="Clientes"
+      descripcion="Catálogo único de clientes de preacuerdos y expedientes. Abre uno para ver su ficha."
+      acciones={
+        <Button icono={<Settings2 />} onClick={() => setGestionar(true)}>
+          Gestionar catálogo
+        </Button>
+      }
+    >
       <ListaClientes />
+      <Catalogo abierto={gestionar} onCambio={setGestionar} catalogo={catalogo} />
     </Pagina>
   );
 }
 
-export function FichaCliente({ clave }: { clave: string }) {
+/** Alta y edición del catálogo: nombre, alias (otras formas de escribirlo, para importar sin duplicar) y activo */
+function Catalogo({ abierto, onCambio, catalogo }: { abierto: boolean; onCambio: (v: boolean) => void; catalogo: ClienteCatalogo[] }) {
+  const [editar, setEditar] = useState<ClienteCatalogo | "nuevo" | null>(null);
+  const [q, setQ] = useState("");
+  const consulta = normalizar(q.trim());
+  const visibles = catalogo.filter((c) => !consulta || normalizar(`${c.nombre} ${c.alias.join(" ")}`).includes(consulta));
+  return (
+    <Dialog abierto={abierto} onCambio={onCambio} titulo="Catálogo de clientes" descripcion={`${catalogo.length} clientes. Los inactivos no se ofrecen al crear elementos.`} ancho="max-w-2xl">
+      {editar ? (
+        <EditarCliente key={editar === "nuevo" ? "nuevo" : editar.id} cliente={editar === "nuevo" ? null : editar} onCerrar={() => setEditar(null)} />
+      ) : (
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar cliente o alias…" aria-label="Buscar cliente" />
+            <Button variante="primario" icono={<Plus />} onClick={() => setEditar("nuevo")}>Nuevo</Button>
+          </div>
+          <ul className="max-h-[55dvh] divide-y divide-line overflow-y-auto rounded-lg border border-line">
+            {visibles.map((c) => (
+              <li key={c.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
+                <span className="min-w-0 flex-1">
+                  <span className={cn("block truncate font-medium", !c.activo && "text-ink-3 line-through")}>{c.nombre}</span>
+                  {c.alias.length > 0 && <span className="block truncate text-2xs text-ink-3">También: {c.alias.join(", ")}</span>}
+                </span>
+                {c.usuariosPortal > 0 && (
+                  <span className="flex items-center gap-1 text-2xs text-ink-3" title="Usuarios con acceso al portal">
+                    <KeyRound className="size-3" aria-hidden /> {c.usuariosPortal}
+                  </span>
+                )}
+                <Button tamano="sm" variante="fantasma" icono={<Pencil />} onClick={() => setEditar(c)}>Editar</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function EditarCliente({ cliente, onCerrar }: { cliente: ClienteCatalogo | null; onCerrar: () => void }) {
+  const [activo, setActivo] = useState(cliente?.activo ?? true);
+  const [error, setError] = useState<string | null>(null);
+  const [guardando, iniciar] = useTransition();
+  const enviar = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const alias = String(fd.get("alias") ?? "").split(/[,\n]/).map((a) => a.trim()).filter(Boolean);
+    iniciar(async () => {
+      const r = await guardarClienteCatalogo(cliente?.id ?? null, { nombre: String(fd.get("nombre") ?? ""), alias, activo });
+      if (!r.ok) return setError(r.error);
+      toast(cliente ? "Cliente actualizado" : "Cliente añadido");
+      onCerrar();
+    });
+  };
+  return (
+    <form onSubmit={enviar} className="space-y-4">
+      <Campo etiqueta="Nombre" htmlFor="cli-nombre">
+        <Input id="cli-nombre" name="nombre" defaultValue={cliente?.nombre} required maxLength={255} autoComplete="off" />
+      </Campo>
+      <Campo etiqueta="Alias" htmlFor="cli-alias" ayuda="Otras formas en que aparece escrito (separadas por comas). Sirven para no duplicarlo al importar desde SharePoint.">
+        <Input id="cli-alias" name="alias" defaultValue={cliente?.alias.join(", ")} autoComplete="off" />
+      </Campo>
+      <label className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5 text-sm">
+        <span>Activo</span>
+        <Switch activo={activo} onCambio={setActivo} etiqueta="Cliente activo" />
+      </label>
+      {error && <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" onClick={onCerrar}>Volver</Button>
+        <Button type="submit" variante="primario" disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</Button>
+      </div>
+    </form>
+  );
+}
+
+export function FichaCliente({ clave, usuariosPortal }: { clave: string; usuariosPortal: number }) {
   const { clientes, plazoDe, ahora } = useDatos();
   const c = clientes.find((x) => x.clave === clave);
   if (!c) {
@@ -145,17 +233,17 @@ export function FichaCliente({ clave }: { clave: string }) {
         <div className="max-lg:hidden">
           <ListaClientes activo={clave} compacta />
         </div>
-        <Ficha cliente={c} plazoDe={plazoDe} ahora={ahora} />
+        <Ficha cliente={c} plazoDe={plazoDe} ahora={ahora} usuariosPortal={usuariosPortal} />
       </div>
     </div>
   );
 }
 
-function Ficha({ cliente: c, plazoDe, ahora }: { cliente: ClienteResumen; plazoDe: (it: Item) => Plazo; ahora: number }) {
+function Ficha({ cliente: c, plazoDe, ahora, usuariosPortal }: { cliente: ClienteResumen; plazoDe: (it: Item) => Plazo; ahora: number; usuariosPortal: number }) {
   const r = resumir(c.items, plazoDe);
   const g = ESTADO_GENERAL[r.estado];
-  const verificaciones = c.items.filter((it) => it.lista === "seguimiento-verificacion");
-  const preacuerdos = c.items.filter((it) => it.lista === "seguimiento-preacuerdo");
+  const verificaciones = c.items.filter((it) => it.lista === "expedientes");
+  const preacuerdos = c.items.filter((it) => it.lista === "preacuerdos");
   const responsables = useMemo(() => {
     const cuenta = new Map<number, { nombre: string; n: number }>();
     c.items
@@ -186,22 +274,17 @@ function Ficha({ cliente: c, plazoDe, ahora }: { cliente: ClienteResumen; plazoD
               </span>
             </div>
             <p className="mt-1 text-sm text-ink-3">
-              {(Object.entries(c.opciones) as [ListaSlug, string][]).map(([l, o], i) => (
-                <span key={l}>
-                  {i > 0 && " · "}
-                  {LISTA_CORTA[l].nombre}: «{o}»
-                </span>
-              ))}
-              {Object.keys(c.opciones).length === 0 && "Escrito a mano en algún elemento (no es una opción de las listas)"}
+              {r.verificaciones} {r.verificaciones === 1 ? "expediente" : "expedientes"} · {r.preacuerdos} {r.preacuerdos === 1 ? "preacuerdo" : "preacuerdos"}
+              {!c.activo && " · Inactivo"}
             </p>
           </div>
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <Link
-              href={`/portal?cliente=${encodeURIComponent(c.clave)}`}
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3.5 text-sm font-medium hover:bg-surface-2 [&_svg]:size-4"
+              href="/usuarios"
+              className="inline-flex h-9 items-center gap-2 rounded-[18px_18px_6px_18px] border border-line-strong bg-surface px-3.5 text-sm font-medium hover:bg-surface-2 [&_svg]:size-4"
             >
-              <Eye aria-hidden />
-              Ver su portal
+              <KeyRound aria-hidden />
+              {usuariosPortal === 0 ? "Dar acceso al portal" : `${usuariosPortal} ${usuariosPortal === 1 ? "acceso" : "accesos"} al portal`}
             </Link>
             <Dropdown
               titulo="Nuevo elemento para este cliente"
@@ -211,8 +294,8 @@ function Ficha({ cliente: c, plazoDe, ahora }: { cliente: ClienteResumen; plazoD
                 </Button>
               }
               elementos={[
-                { etiqueta: "En Seguimiento Verificación", icono: <ClipboardCheck />, alSeleccionar: () => crear("seguimiento-verificacion") },
-                { etiqueta: "En Seguimiento preacuerdo", icono: <Handshake />, alSeleccionar: () => crear("seguimiento-preacuerdo") },
+                { etiqueta: "Nuevo expediente", icono: <ClipboardCheck />, alSeleccionar: () => crear("expedientes") },
+                { etiqueta: "Nuevo preacuerdo", icono: <Handshake />, alSeleccionar: () => crear("preacuerdos") },
               ]}
             />
           </div>

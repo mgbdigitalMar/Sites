@@ -2,24 +2,28 @@
 
 import { motion, useReducedMotion } from "motion/react";
 import {
-  AlarmClock, Bell, Check, ChevronsLeft, ChevronsRight, ClipboardCheck, Clock, FilePlus2, Handshake, Monitor, Moon,
-  MoreHorizontal, Pencil, Plus, Search, Store, Sun, TriangleAlert, Wrench, X,
+  AlarmClock, ArrowLeftRight, Bell, CalendarPlus, Copy, Check, ChevronsLeft, ChevronsRight, ClipboardCheck, Clock, FilePlus2, Handshake, KeyRound, LogOut, Monitor, Moon,
+  MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, Search, Sun, TriangleAlert, UserPlus, Wrench, X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { cambiarContrasena, salirPanel } from "@/app/acceso/acciones";
+import { estadoCalendario, generarEnlaceCalendario, type EstadoCalendario } from "@/app/acciones";
 import { cn } from "@/lib/cn";
 import { formato } from "@/lib/fechas";
 import { LISTAS, type ListaSlug } from "@/lib/listas";
+import { NOMBRE_ROL } from "@/lib/permisos";
 import { MARCA } from "@/lib/marca";
 import { useDatos, type Aviso, type TipoAviso } from "../estado/Datos";
 import { preferencias, ui$, usePreferencia, useUI, type Tema } from "../estado/preferencias";
 import { PanelElemento } from "../lista/PanelElemento";
-import { Button, IconButton, Kbd } from "../ui/base";
-import { Tabs } from "../ui/feedback";
+import { Button, Campo, IconButton, Input, Kbd } from "../ui/base";
+import { Avatar } from "../ui/display";
+import { Tabs, toast } from "../ui/feedback";
 import { Dialog, Popover, Tooltip, useMediaQuery } from "../ui/overlays";
 import { Logo } from "./Logo";
-import { listaDeRuta, seccionActiva, SECCIONES } from "./navegacion";
+import { listaDeRuta, seccionActiva, seccionesPara } from "./navegacion";
 import { PaletaComandos } from "./PaletaComandos";
 import { useOscuro } from "./useOscuro";
 
@@ -34,7 +38,7 @@ function useTemaAplicado() {
 }
 
 /** Atajos globales: Ctrl/⌘+K abre la paleta; N crea un elemento */
-function useAtajos(pathname: string) {
+function useAtajos(pathname: string, puedeCrear: boolean) {
   useEffect(() => {
     const alPulsar = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -44,20 +48,27 @@ function useAtajos(pathname: string) {
       }
       const destino = e.target as HTMLElement;
       const escribiendo = destino.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu], [role=listbox], [role=alertdialog]");
-      if (!escribiendo && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n") {
+      if (puedeCrear && !escribiendo && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         ui$.nuevo(listaDeRuta(pathname));
       }
     };
     window.addEventListener("keydown", alPulsar);
     return () => window.removeEventListener("keydown", alPulsar);
-  }, [pathname]);
+  }, [pathname, puedeCrear]);
+}
+
+/** Secciones de navegación que corresponden al rol del usuario */
+function useSecciones() {
+  const { permisos } = useDatos();
+  return useMemo(() => seccionesPara(permisos), [permisos]);
 }
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   useTemaAplicado();
-  useAtajos(pathname);
+  const { permisos } = useDatos();
+  useAtajos(pathname, permisos.gestion);
   // La primera página llega ya pintada del servidor: solo se anima al navegar
   const primera = useRef(true);
   useEffect(() => {
@@ -98,36 +109,39 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function BarraLateral({ rail, pathname }: { rail: boolean; pathname: string }) {
   const activa = seccionActiva(pathname);
+  const secciones = useSecciones();
   const colapsada = usePreferencia((p) => p.barraColapsada);
   const escritorio = useMediaQuery("(min-width: 64rem)");
   const reducir = useReducedMotion();
   return (
     <aside
-      className={cn("glass sticky top-0 z-(--z-shell) hidden h-dvh shrink-0 flex-col border-y-0 border-l-0 md:flex", rail ? "w-[68px]" : "w-60")}
+      className={cn("zona-marca sticky top-0 z-(--z-shell) hidden h-dvh shrink-0 flex-col md:flex", rail ? "w-[68px]" : "w-60")}
       aria-label="Navegación principal"
     >
-      <div className={cn("flex h-16 items-center", rail ? "justify-center" : "px-5")}>
+      {/* Aspa de la identidad Margube, desvanecida hacia arriba */}
+      <div className="patron-aspa pointer-events-none absolute inset-x-0 bottom-0 h-56 [mask-image:linear-gradient(to_top,black,transparent)]" aria-hidden />
+      <div className={cn("relative flex h-18 items-center", rail ? "justify-center" : "px-5")}>
         <Link href="/" aria-label={`${MARCA.nombre}, inicio`} className="rounded-lg">
-          <Logo soloSimbolo={rail} />
+          <Logo soloSimbolo={rail} tono="blanco" />
         </Link>
       </div>
-      <nav className="flex-1 overflow-y-auto px-3 pt-2">
-        {SECCIONES.map((s) => {
+      <nav className="relative flex-1 overflow-y-auto px-3 pt-2">
+        {secciones.map((s) => {
           const esActiva = activa?.ruta === s.ruta;
           const enlace = (
             <Link
               href={s.ruta}
               aria-current={esActiva ? "page" : undefined}
               className={cn(
-                "relative flex h-9 items-center gap-3 rounded-md text-sm font-medium transition-colors duration-150",
+                "relative flex h-9 items-center gap-3 rounded-[10px_10px_4px_10px] text-sm font-medium transition-colors duration-150",
                 rail ? "justify-center" : "px-3",
-                esActiva ? "text-brand-ink" : "text-ink-2 hover:bg-ink/[0.04] hover:text-ink dark:hover:bg-white/[0.05]",
+                esActiva ? "text-white" : "text-ink-2 hover:bg-white/[0.07] hover:text-ink",
               )}
             >
               {esActiva && (
                 <motion.span
                   layoutId="nav-activa"
-                  className="absolute inset-0 rounded-md bg-brand-soft"
+                  className="absolute inset-0 rounded-[10px_10px_4px_10px] bg-[#2251ff] shadow-[0_6px_16px_-6px_rgb(34_81_255/0.7)]"
                   transition={reducir ? { duration: 0 } : { type: "spring", duration: 0.3, bounce: 0.1 }}
                 />
               )}
@@ -154,7 +168,7 @@ function BarraLateral({ rail, pathname }: { rail: boolean; pathname: string }) {
           );
         })}
       </nav>
-      <div className={cn("space-y-2 p-3", rail && "flex flex-col items-center")}>
+      <div className={cn("relative space-y-2 p-3", rail && "flex flex-col items-center")}>
         {escritorio && (
           <Tooltip texto={colapsada ? "Expandir barra lateral" : "Contraer barra lateral"} lado="right">
             <IconButton
@@ -167,46 +181,61 @@ function BarraLateral({ rail, pathname }: { rail: boolean; pathname: string }) {
             </IconButton>
           </Tooltip>
         )}
-        <MenuPreferencias compacto={rail} />
+        <MenuUsuario compacto={rail} />
       </div>
     </aside>
   );
 }
 
-// ── Preferencias: tema y acceso al portal de cliente ──
+// ── Usuario: tema, contraseña y cierre de sesión ──
 
-function MenuPreferencias({ compacto = false }: { compacto?: boolean }) {
+function MenuUsuario({ compacto = false }: { compacto?: boolean }) {
+  const { usuario } = useDatos();
+  const [cambiar, setCambiar] = useState(false);
+  const [calendario, setCalendario] = useState(false);
   return (
-    <Popover
-      align="start"
-      className="w-[19rem] p-1"
-      disparador={
-        <button
-          type="button"
-          className={cn("flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-ink/[0.05] dark:hover:bg-white/[0.06]", compacto && "w-auto")}
-          aria-label="Preferencias"
-        >
-          <span className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-surface-2 text-ink-2 ring-1 ring-line">
-            <Wrench className="size-4" aria-hidden />
-          </span>
-          {!compacto && (
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">Preferencias</span>
-              <span className="block truncate text-2xs text-ink-3">Tema y portal de cliente</span>
-            </span>
-          )}
-        </button>
-      }
-    >
-      <Preferencias />
-    </Popover>
+    <>
+      <Popover
+        align="start"
+        className="w-[19rem] p-1"
+        disparador={
+          <button
+            type="button"
+            className={cn("flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-white/[0.07]", compacto && "w-auto")}
+            aria-label={`Cuenta de ${usuario.nombre}`}
+          >
+            <Avatar nombre={usuario.nombre} tamano={30} />
+            {!compacto && (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{usuario.nombre}</span>
+                <span className="block truncate text-2xs text-ink-3">{NOMBRE_ROL[usuario.rol]}</span>
+              </span>
+            )}
+          </button>
+        }
+      >
+        <Preferencias onCambiarContrasena={() => setCambiar(true)} onCalendario={() => setCalendario(true)} />
+      </Popover>
+      <DialogoContrasena abierto={cambiar} onCambio={setCambiar} />
+      <DialogoCalendario abierto={calendario} onCambio={setCalendario} />
+    </>
   );
 }
 
-function Preferencias() {
+function Preferencias({ onCambiarContrasena, onCalendario }: { onCambiarContrasena: () => void; onCalendario: () => void }) {
   const tema = usePreferencia((p) => p.tema);
+  const { usuario } = useDatos();
+  const [saliendo, iniciar] = useTransition();
   return (
     <div className="p-3">
+      <div className="mb-3 flex items-center gap-3">
+        <Avatar nombre={usuario.nombre} tamano={36} />
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold">{usuario.nombre}</p>
+          <p className="truncate text-xs text-ink-3">{usuario.email}</p>
+          <p className="mt-0.5 text-2xs font-medium text-brand">{NOMBRE_ROL[usuario.rol]}</p>
+        </div>
+      </div>
       <p className="mb-2 text-xs font-medium text-ink-3">Tema</p>
       <Tabs<Tema>
         etiqueta="Tema"
@@ -221,13 +250,122 @@ function Preferencias() {
         ]}
       />
       <div className="my-3 h-px bg-line" />
-      <p className="mb-2 text-xs font-medium text-ink-3">Demostración</p>
-      <Link href="/portal" className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm hover:bg-brand-soft">
-        <Store className="size-4 text-ink-3" aria-hidden />
-        Ver portal de cliente
-      </Link>
-      <p className="px-2 text-2xs text-ink-3">Muestra lo que vería un cliente, en solo lectura. No es un inicio de sesión real.</p>
+      <button type="button" onClick={onCalendario} className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm hover:bg-brand-soft">
+        <CalendarPlus className="size-4 text-ink-3" aria-hidden />
+        Calendario de Outlook
+      </button>
+      <button type="button" onClick={onCambiarContrasena} className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm hover:bg-brand-soft">
+        <KeyRound className="size-4 text-ink-3" aria-hidden />
+        Cambiar contraseña
+      </button>
+      <button
+        type="button"
+        disabled={saliendo}
+        onClick={() => iniciar(() => salirPanel())}
+        className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm text-danger hover:bg-danger-soft disabled:opacity-60"
+      >
+        <LogOut className="size-4" aria-hidden />
+        {saliendo ? "Cerrando sesión…" : "Cerrar sesión"}
+      </button>
     </div>
+  );
+}
+
+function DialogoCalendario({ abierto, onCambio }: { abierto: boolean; onCambio: (v: boolean) => void }) {
+  const [estado, setEstado] = useState<EstadoCalendario | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, iniciar] = useTransition();
+  useEffect(() => {
+    if (!abierto) return;
+    let vivo = true;
+    estadoCalendario().then((r) => vivo && (r.ok ? setEstado(r.datos) : setError(r.error)));
+    return () => {
+      vivo = false;
+    };
+  }, [abierto]);
+  const generar = () =>
+    iniciar(async () => {
+      const r = await generarEnlaceCalendario();
+      if (!r.ok) return setError(r.error);
+      setEstado((e) => (e ? { ...e, urlIcal: r.datos } : e));
+      toast("Enlace de calendario generado");
+    });
+  const copiar = async (url: string) => {
+    await navigator.clipboard.writeText(url);
+    toast("Enlace copiado");
+  };
+  return (
+    <Dialog abierto={abierto} onCambio={onCambio} titulo="Calendario de Outlook" descripcion="Las fechas de inicio y de fin de tu trabajo, en tu calendario de Outlook." ancho="max-w-lg">
+      {!estado ? (
+        <p className="py-6 text-center text-sm text-ink-3">{error ?? "Cargando…"}</p>
+      ) : (
+        <div className="space-y-5 text-sm">
+          <section className={cn("rounded-lg border p-3.5", estado.outlookDirecto ? "border-success/40 bg-success-soft/50" : "border-line bg-surface-2")}>
+            <p className="font-semibold">{estado.outlookDirecto ? "Sincronización automática activa" : "Sincronización automática no configurada"}</p>
+            <p className="mt-1 text-xs text-ink-2">
+              {estado.outlookDirecto
+                ? `Cada elemento que tienes asignado aparece en tu calendario de Outlook con un recordatorio antes de la fecha de fin (${estado.eventos} ${estado.eventos === 1 ? "evento" : "eventos"} ahora). Se actualiza solo al cambiar fechas, estado o asignaciones.`
+                : "Administración puede conectar Microsoft 365 para que los eventos se creen solos en tu Outlook. Mientras tanto, usa la suscripción de abajo."}
+            </p>
+          </section>
+          <section>
+            <p className="font-semibold">Suscripción al calendario de la web</p>
+            <p className="mt-1 text-xs text-ink-2">
+              Incluye todo lo que ves en el calendario de la web. En Outlook: <strong>Agregar calendario → Suscribirse desde la web</strong> y pega el enlace. Outlook lo
+              actualiza cada pocas horas. El enlace es personal: no lo compartas.
+            </p>
+            {estado.urlIcal ? (
+              <div className="mt-3 flex gap-2">
+                <Input readOnly value={estado.urlIcal} aria-label="Enlace del calendario" onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+                <Button icono={<Copy />} onClick={() => copiar(estado.urlIcal!)}>Copiar</Button>
+              </div>
+            ) : null}
+            <Button className="mt-3" variante={estado.urlIcal ? "secundario" : "primario"} icono={<CalendarPlus />} disabled={cargando} onClick={generar}>
+              {estado.urlIcal ? "Generar un enlace nuevo (invalida el anterior)" : "Crear mi enlace de calendario"}
+            </Button>
+          </section>
+          {error && <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">{error}</p>}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function DialogoContrasena({ abierto, onCambio }: { abierto: boolean; onCambio: (v: boolean) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [enviando, iniciar] = useTransition();
+  const enviar = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const nueva = String(fd.get("nueva") ?? "");
+    if (nueva !== String(fd.get("repetir") ?? "")) return setError("Las contraseñas nuevas no coinciden.");
+    iniciar(async () => {
+      const r = await cambiarContrasena("panel", String(fd.get("actual") ?? ""), nueva);
+      if (!r.ok) return setError(r.error);
+      setError(null);
+      onCambio(false);
+      toast("Contraseña cambiada. Se han cerrado tus otras sesiones.");
+    });
+  };
+  return (
+    <Dialog abierto={abierto} onCambio={(v) => { setError(null); onCambio(v); }} titulo="Cambiar contraseña" descripcion="Mínimo 10 caracteres, con letras y números." ancho="max-w-sm">
+      <form onSubmit={enviar} className="space-y-4">
+        <Campo etiqueta="Contraseña actual" htmlFor="pw-actual">
+          <Input id="pw-actual" name="actual" type="password" autoComplete="current-password" required />
+        </Campo>
+        <Campo etiqueta="Contraseña nueva" htmlFor="pw-nueva">
+          <Input id="pw-nueva" name="nueva" type="password" autoComplete="new-password" minLength={10} required />
+        </Campo>
+        <Campo etiqueta="Repite la contraseña nueva" htmlFor="pw-repetir">
+          <Input id="pw-repetir" name="repetir" type="password" autoComplete="new-password" minLength={10} required />
+        </Campo>
+        {error && <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" onClick={() => onCambio(false)}>Cancelar</Button>
+          <Button type="submit" variante="primario" disabled={enviando}>{enviando ? "Guardando…" : "Cambiar contraseña"}</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -237,6 +375,7 @@ function BarraSuperior({ pathname }: { pathname: string }) {
   const seccion = seccionActiva(pathname);
   const oscuro = useOscuro();
   const lista = listaDeRuta(pathname);
+  const { permisos } = useDatos();
   return (
     <header className="glass pt-seguro sticky top-0 z-(--z-shell) border-x-0 border-t-0">
       <div className="flex h-14 items-center gap-2 px-4 lg:px-6">
@@ -263,6 +402,8 @@ function BarraSuperior({ pathname }: { pathname: string }) {
           </IconButton>
         </Tooltip>
         <CentroAvisos />
+        {permisos.gestion && (
+        <>
         <Tooltip texto="Nuevo elemento" atajo="N">
           <Button variante="primario" icono={<Plus />} onClick={() => ui$.nuevo(lista)} className="max-sm:hidden">
             Nuevo
@@ -275,6 +416,8 @@ function BarraSuperior({ pathname }: { pathname: string }) {
         >
           <Plus />
         </IconButton>
+        </>
+        )}
       </div>
     </header>
   );
@@ -285,12 +428,12 @@ function BarraSuperior({ pathname }: { pathname: string }) {
 function ElegirLista() {
   const abierto = useUI((u) => u.elegirLista);
   const ICONOS: Record<ListaSlug, ReactNode> = {
-    "seguimiento-verificacion": <ClipboardCheck className="size-5" aria-hidden />,
-    "seguimiento-preacuerdo": <Handshake className="size-5" aria-hidden />,
+    "expedientes": <ClipboardCheck className="size-5" aria-hidden />,
+    "preacuerdos": <Handshake className="size-5" aria-hidden />,
   };
   const TEXTOS: Record<ListaSlug, string> = {
-    "seguimiento-verificacion": "Expedientes, fichas y plazos en días laborables.",
-    "seguimiento-preacuerdo": "Peticiones de clientes, prioridades y ofertas.",
+    "expedientes": "Expedientes, fichas y plazos en días laborables.",
+    "preacuerdos": "Peticiones de clientes, prioridades y ofertas.",
   };
   return (
     <Dialog abierto={abierto} onCambio={ui$.elegirLista} titulo="Nuevo elemento" descripcion="Elija la lista en la que quiere crearlo." ancho="max-w-md">
@@ -314,15 +457,21 @@ function ElegirLista() {
   );
 }
 
-// ── Centro de avisos (derivados de los datos; el estado «leído» se guarda en este navegador) ──
+// ── Centro de avisos ──
+// Las notificaciones guardadas (asignaciones, cambios de estado, expedientes creados) se marcan como leídas en el servidor;
+// los avisos calculados (vencimientos, subsanaciones) guardan su lectura en este navegador.
 
 const ICONO_AVISO: Record<TipoAviso, { icono: ReactNode; clase: string }> = {
   vencido: { icono: <TriangleAlert />, clase: "bg-danger-soft text-danger" },
   vence: { icono: <AlarmClock />, clase: "bg-amber-soft text-amber" },
   subsanar: { icono: <Wrench />, clase: "bg-amber-soft text-amber" },
   exceso: { icono: <Clock />, clase: "bg-danger-soft text-danger" },
-  nuevo: { icono: <FilePlus2 />, clase: "bg-brand-soft text-brand" },
+  asignacion: { icono: <UserPlus />, clase: "bg-brand-soft text-brand" },
+  estado: { icono: <ArrowLeftRight />, clase: "bg-surface-2 text-ink-2" },
+  creado: { icono: <FilePlus2 />, clase: "bg-violet-soft text-violet" },
   cambio: { icono: <Pencil />, clase: "bg-surface-2 text-ink-2" },
+  mensaje: { icono: <MessageSquare />, clase: "bg-violet-soft text-violet" },
+  documento: { icono: <Paperclip />, clase: "bg-violet-soft text-violet" },
 };
 
 export function marcarLeidas(ids: string[]) {
@@ -330,17 +479,23 @@ export function marcarLeidas(ids: string[]) {
 }
 
 function CentroAvisos() {
-  const { avisos, ahora } = useDatos();
+  const { avisos, ahora, acciones } = useDatos();
   const leidas = usePreferencia((p) => p.leidas);
   const [filtro, setFiltro] = useState<"todas" | "no-leidas">("todas");
   const [abierto, setAbierto] = useState(false);
   const reducir = useReducedMotion();
   const leidasSet = useMemo(() => new Set(leidas), [leidas]);
-  const sinLeer = avisos.filter((a) => !leidasSet.has(a.id)).length;
-  const visibles = (filtro === "todas" ? avisos : avisos.filter((a) => !leidasSet.has(a.id))).slice(0, 40);
+  const esLeida = (a: Aviso) => leidasSet.has(a.id) || !!a.notificacion?.leida;
+  const sinLeer = avisos.filter((a) => !esLeida(a)).length;
+  const visibles = (filtro === "todas" ? avisos : avisos.filter((a) => !esLeida(a))).slice(0, 50);
+
+  const marcar = (lista: Aviso[]) => {
+    marcarLeidas(lista.map((a) => a.id));
+    acciones.marcarNotificaciones(lista.flatMap((a) => (a.notificacion && !a.notificacion.leida ? [a.notificacion.id] : [])));
+  };
 
   const abrir = (a: Aviso) => {
-    marcarLeidas([a.id]);
+    marcar([a]);
     setAbierto(false);
     ui$.abrir(a.item.lista, a.item.id);
   };
@@ -363,7 +518,7 @@ function CentroAvisos() {
     >
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
         <p className="text-sm font-semibold">Avisos</p>
-        <Button variante="fantasma" tamano="sm" icono={<Check />} disabled={!sinLeer} onClick={() => marcarLeidas(avisos.map((a) => a.id))}>
+        <Button variante="fantasma" tamano="sm" icono={<Check />} disabled={!sinLeer} onClick={() => marcar(avisos.filter((a) => !esLeida(a)))}>
           Marcar todos como leídos
         </Button>
       </div>
@@ -381,10 +536,10 @@ function CentroAvisos() {
       </div>
       <ul className="max-h-[min(26rem,60dvh)] overflow-y-auto p-2">
         {visibles.length === 0 && (
-          <li className="px-4 py-10 text-center text-sm text-ink-3">{filtro === "todas" ? "No hay avisos: nada vence ni ha cambiado estos días." : "No tiene avisos sin leer."}</li>
+          <li className="px-4 py-10 text-center text-sm text-ink-3">{filtro === "todas" ? "No hay avisos: nada vence ni te han asignado trabajo estos días." : "No tienes avisos sin leer."}</li>
         )}
         {visibles.map((a, i) => {
-          const leida = leidasSet.has(a.id);
+          const leida = esLeida(a);
           const ic = ICONO_AVISO[a.tipo];
           return (
             <motion.li
@@ -403,7 +558,7 @@ function CentroAvisos() {
                     <span className={cn("text-sm", leida ? "text-ink-2" : "font-semibold text-ink")}>{a.titulo}</span>
                     <span className="shrink-0 text-2xs text-ink-3" suppressHydrationWarning>{formato.hace(a.fecha, ahora)}</span>
                   </span>
-                  <span className="mt-0.5 block text-xs leading-relaxed text-ink-3">{a.texto}</span>
+                  <span className="mt-0.5 line-clamp-4 block text-xs leading-relaxed whitespace-pre-line text-ink-3">{a.texto}</span>
                   {!leida && <span className="sr-only">Sin leer</span>}
                 </span>
                 {!leida && <span className="absolute top-3.5 right-3 size-2 rounded-full bg-brand" aria-hidden />}
@@ -411,7 +566,7 @@ function CentroAvisos() {
               {!leida && (
                 <button
                   type="button"
-                  onClick={() => marcarLeidas([a.id])}
+                  onClick={() => marcar([a])}
                   className="absolute right-1.5 bottom-2 rounded-md p-1 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-ink/5 focus-visible:opacity-100"
                   aria-label={`Marcar «${a.titulo}» como leído`}
                 >
@@ -430,13 +585,14 @@ function CentroAvisos() {
 
 function NavegacionMovil({ pathname }: { pathname: string }) {
   const activa = seccionActiva(pathname);
+  const secciones = useSecciones();
   const [mas, setMas] = useState(false);
   const enMas = !!activa && !activa.movil;
   return (
     <>
       <nav className="glass pb-seguro fixed inset-x-0 bottom-0 z-(--z-shell) border-x-0 border-b-0 md:hidden" aria-label="Navegación principal">
-        <ul className="grid grid-cols-5">
-          {SECCIONES.filter((s) => s.movil).map((s) => (
+        <ul className="flex [&>li]:flex-1">
+          {secciones.filter((s) => s.movil).map((s) => (
             <li key={s.ruta}>
               <Link
                 href={s.ruta}
@@ -471,6 +627,10 @@ function NavegacionMovil({ pathname }: { pathname: string }) {
 
 function HojaMas({ onCerrar, pathname }: { onCerrar: () => void; pathname: string }) {
   const [inicial] = useState(pathname);
+  const secciones = useSecciones();
+  const { permisos } = useDatos();
+  const [cambiar, setCambiar] = useState(false);
+  const [calendario, setCalendario] = useState(false);
   useEffect(() => {
     if (pathname !== inicial) onCerrar();
   }, [pathname, inicial, onCerrar]);
@@ -489,26 +649,30 @@ function HojaMas({ onCerrar, pathname }: { onCerrar: () => void; pathname: strin
             <X />
           </IconButton>
         </div>
-        {SECCIONES.filter((s) => !s.movil).map((s) => (
+        {secciones.filter((s) => !s.movil).map((s) => (
           <Link key={s.ruta} href={s.ruta} onClick={onCerrar} className="flex h-12 items-center gap-3 rounded-lg px-3 text-sm font-medium hover:bg-brand-soft">
             <s.icono className="size-5 text-ink-3" aria-hidden />
             {s.nombre}
           </Link>
         ))}
-        <button
-          type="button"
-          onClick={() => {
-            onCerrar();
-            ui$.nuevo(listaDeRuta(pathname));
-          }}
-          className="flex h-12 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-brand hover:bg-brand-soft"
-        >
-          <Plus className="size-5" aria-hidden />
-          Nuevo elemento
-        </button>
+        {permisos.gestion && (
+          <button
+            type="button"
+            onClick={() => {
+              onCerrar();
+              ui$.nuevo(listaDeRuta(pathname));
+            }}
+            className="flex h-12 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-brand hover:bg-brand-soft"
+          >
+            <Plus className="size-5" aria-hidden />
+            Nuevo elemento
+          </button>
+        )}
         <div className="mt-2 border-t border-line pt-2">
-          <Preferencias />
+          <Preferencias onCambiarContrasena={() => setCambiar(true)} onCalendario={() => setCalendario(true)} />
         </div>
+        <DialogoContrasena abierto={cambiar} onCambio={setCambiar} />
+        <DialogoCalendario abierto={calendario} onCambio={setCalendario} />
       </div>
     </div>
   );

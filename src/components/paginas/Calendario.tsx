@@ -45,8 +45,8 @@ export function Calendario() {
               onCambio={(v) => poner("lista", v)}
               opciones={[
                 { valor: TODOS, etiqueta: "Las dos listas" },
-                { valor: "seguimiento-verificacion", etiqueta: "Seguimiento Verificación" },
-                { valor: "seguimiento-preacuerdo", etiqueta: "Seguimiento preacuerdo" },
+                { valor: "expedientes", etiqueta: "Seguimiento Verificación" },
+                { valor: "preacuerdos", etiqueta: "Seguimiento preacuerdo" },
               ]}
               className="w-full sm:w-56"
             />

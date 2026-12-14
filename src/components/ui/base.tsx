@@ -11,7 +11,7 @@ type Variante = "primario" | "secundario" | "fantasma" | "peligro";
 type Tamano = "sm" | "md" | "lg";
 
 const VARIANTES: Record<Variante, string> = {
-  primario: "bg-brand text-on-brand shadow-e1 hover:bg-brand-hover",
+  primario: "bg-brand text-on-brand shadow-[0_6px_16px_-8px_rgb(34_81_255/0.8)] hover:bg-brand-hover",
   secundario: "bg-surface text-ink border border-line-strong hover:bg-surface-2 hover:border-ink-3/40",
   fantasma: "text-ink-2 hover:bg-ink/[0.05] hover:text-ink dark:hover:bg-white/[0.06]",
   peligro: "bg-danger text-white hover:brightness-110 dark:text-black",
@@ -20,6 +20,12 @@ const TAMANOS: Record<Tamano, string> = {
   sm: "h-8 gap-1.5 px-2.5 text-xs",
   md: "h-9 gap-2 px-3.5 text-sm",
   lg: "h-11 gap-2 px-5 text-sm",
+};
+/* Forma de los botones de margube.com: píldora con la esquina inferior derecha ajustada */
+const ESQUINAS: Record<Tamano, string> = {
+  sm: "rounded-[16px_16px_5px_16px]",
+  md: "rounded-[18px_18px_6px_18px]",
+  lg: "rounded-[22px_22px_7px_22px]",
 };
 
 export interface BotonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -42,6 +48,7 @@ export const Button = forwardRef<HTMLButtonElement, BotonProps>(function Button(
         "disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
         VARIANTES[variante],
         TAMANOS[tamano],
+        variante !== "fantasma" && ESQUINAS[tamano],
         className,
       )}
       {...props}

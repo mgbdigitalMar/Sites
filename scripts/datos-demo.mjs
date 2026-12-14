@@ -1,183 +1,243 @@
-// Carga datos de demostración en las dos listas para probar la aplicación.
-// Uso: npm run db:demo            (solo si las listas están vacías)
-//      npm run db:demo -- --forzar (añade los datos aunque ya haya elementos)
+// Datos de demostración del módulo «Verificación de Ahorro Energético».
+// Uso: npm run db:demo             (solo si no hay preacuerdos ni expedientes)
+//      npm run db:demo -- --forzar (los añade aunque ya haya datos)
 //
-// Personas, títulos y expedientes son inventados. Los clientes y todas las opciones
-// (Progreso, Prioridad, EQUIPO…) son las de las listas originales.
+// Crea (o completa) usuarios de prueba con contraseña, dos usuarios de portal de cliente,
+// preacuerdos con códigos PRE_…, expedientes vinculados, historial y comentarios.
+// Los clientes son los del catálogo real; personas y expedientes son inventados.
+// No toca los usuarios que ya tienen correo (p. ej. el administrador creado al instalar).
 import "dotenv/config";
+import { randomBytes, scryptSync } from "node:crypto";
 import pg from "pg";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
-  console.error("Falta DATABASE_URL (copie .env.example a .env).");
+  console.error("Falta DATABASE_URL (copia .env.example a .env).");
   process.exit(1);
 }
 const forzar = process.argv.includes("--forzar");
 const zona = process.env.APP_TIMEZONE || "Europe/Madrid";
+const CONTRASENA = process.env.DEMO_CONTRASENA || "Margube2026demo";
 
 // ── Fechas (AAAA-MM-DD, aritmética en UTC) ──
 const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: zona, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const aFecha = (iso) => new Date(`${iso}T00:00:00Z`);
-const aISO = (d) => d.toISOString().slice(0, 10);
 const sumar = (iso, n) => {
   const d = aFecha(iso);
   d.setUTCDate(d.getUTCDate() + n);
-  return aISO(d);
+  return d.toISOString().slice(0, 10);
 };
 
-const cliente = new pg.Client({ connectionString: url.replace(/\?schema=\w+$/, "") });
-await cliente.connect();
+/** Mismo formato que src/lib/auth/contrasena.ts */
+function cifrar(texto) {
+  const sal = randomBytes(16);
+  const hash = scryptSync(texto.normalize("NFKC"), sal, 64, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$16384$8$1$${sal.toString("base64")}$${hash.toString("base64")}`;
+}
+
+const db = new pg.Client({ connectionString: url.replace(/\?schema=\w+$/, "") });
+await db.connect();
 
 try {
-  const { rows: cuenta } = await cliente.query(
-    "SELECT (SELECT count(*) FROM seguimiento_verificacion)::int AS v, (SELECT count(*) FROM seguimiento_preacuerdo)::int AS p, (SELECT count(*) FROM persona)::int AS pe",
-  );
-  if (!forzar && (cuenta[0].v || cuenta[0].p || cuenta[0].pe)) {
-    console.log(`Las listas ya tienen datos (${cuenta[0].v} verificaciones, ${cuenta[0].p} preacuerdos, ${cuenta[0].pe} personas). No se ha cambiado nada.`);
+  const { rows: cuenta } = await db.query("SELECT (SELECT count(*) FROM preacuerdo)::int AS p, (SELECT count(*) FROM expediente)::int AS e");
+  if (!forzar && (cuenta[0].p || cuenta[0].e)) {
+    console.log(`Ya hay datos (${cuenta[0].p} preacuerdos, ${cuenta[0].e} expedientes). No se ha cambiado nada.`);
     console.log("Para añadir los datos de demostración de todas formas: npm run db:demo -- --forzar");
     process.exit(0);
   }
 
-  const { rows: filasFestivos } = await cliente.query("SELECT to_char(fecha, 'YYYY-MM-DD') AS f FROM festivo");
+  const { rows: filasFestivos } = await db.query("SELECT to_char(fecha, 'YYYY-MM-DD') AS f FROM festivo");
   const festivos = new Set(filasFestivos.map((r) => r.f));
   const laborable = (iso) => {
     const d = aFecha(iso).getUTCDay();
     return d !== 0 && d !== 6 && !festivos.has(iso);
   };
-  /** Laborables entre dos fechas, ambas incluidas */
-  const contar = (desde, hasta) => {
-    let n = 0;
-    for (let d = desde; d <= hasta; d = sumar(d, 1)) if (laborable(d)) n++;
-    return n;
-  };
-  /** El laborable número n contando desde `inicio` (incluido) */
+  /** El laborable número n contando desde `inicio` (incluido), como src/lib/plazos.ts */
   const enesimo = (inicio, n) => {
     let d = inicio;
-    let c = laborable(d) ? 1 : 0;
+    while (!laborable(d)) d = sumar(d, 1);
+    let c = 1;
     while (c < n) {
       d = sumar(d, 1);
       if (laborable(d)) c++;
     }
     return d;
   };
-  /** Laborable más cercano en o antes de la fecha */
-  const atras = (iso) => {
-    let d = iso;
-    while (!laborable(d)) d = sumar(d, -1);
+  /** Retrocede n laborables desde hoy */
+  const haceLaborables = (n) => {
+    let d = hoy;
+    let c = 0;
+    while (c < n) {
+      d = sumar(d, -1);
+      if (laborable(d)) c++;
+    }
     return d;
   };
 
-  await cliente.query("BEGIN");
+  await db.query("BEGIN");
 
-  // ── Personas (inventadas) ──
-  const nombres = ["Ane Etxeberria", "Javier Molina", "Lucía Ortega", "Marta Ibáñez", "Sergio Prieto", "Irene Soler"];
-  const personas = [];
-  for (const n of nombres) {
-    const { rows } = await cliente.query("INSERT INTO persona (nombre) VALUES ($1) RETURNING id", [n]);
-    personas.push(rows[0].id);
-  }
-  const [ane, javier, lucia, marta, sergio, irene] = personas;
-
-  // ── Seguimiento Verificación ──
-  // ini = días naturales desde hoy hasta la fecha de inicio (negativo: en el pasado)
-  const verificaciones = [
-    { t: "Sustitución de enfriadora en planta de envasado", c: "Enerlyeco", f: "IND030", p: "En verificación", ini: -18, dias: 20, ven: 12, eq: "PAIS VASCO", pr: "prioridad 1", v: [ane], r: javier },
-    { t: "Recuperación de calor en compresores", c: "Dyneff", f: "IND010", p: "En verificación", ini: -25, dias: 20, ven: 2, eq: "MADRID", pr: "Prioridad 0", v: [lucia], r: marta },
-    { t: "Variadores de frecuencia en bombeo", c: "Greenflex", f: "IND050", p: "Planificación técnica", ini: -3, dias: 15, ven: 30, eq: "ALICANTE", pr: "prioridad 2", v: [sergio] },
-    { t: "Aislamiento de tuberías de vapor", c: "NATURGY Industrial", f: "IND020", p: "Parado", ini: -30, dias: 25, ven: 20, pausa: -6, pausados: 3, eq: "MADRID", pr: "prioridad 1", v: [marta, irene], r: ane },
-    { t: "Caldera de condensación en nave logística", c: "Effic", f: "RES060", p: "Pend. Subsanar (-3 días)", ini: -12, dias: 12, ven: 4, eq: "PAIS VASCO", pr: "prioridad 2", v: [javier] },
-    { t: "Iluminación LED en almacén frigorífico", c: "Stratenergy", f: "TER110", p: "Pend. Subsanar (+3 días)", ini: -20, dias: 10, ven: -2, eq: "ALICANTE", pr: "prioridad 1", v: [irene], r: lucia },
-    { t: "Bomba de calor para agua caliente sanitaria", c: "SINCEO2", f: "RES080", p: "Pendnt. Inicio", ini: 4, dias: 15, ven: 40, eq: "MADRID", pr: "prioridad 03", v: [ane] },
-    { t: "Sistema de gestión energética en hotel", c: "Leyton", f: "TER170", p: "Pendnt. Inicio", ini: 10, dias: 30, ven: 60, eq: "ALICANTE", pr: "prioridad 2", v: [sergio, lucia] },
-    { t: "Renovación de motores eléctricos IE4", c: "CAEX", f: "IND040", p: "En verificación", ini: -40, dias: 25, ven: -5, eq: "PAIS VASCO", pr: "Prioridad 0", v: [javier, marta], r: irene },
-    { t: "Economizador en caldera de proceso", c: "ALFACAE", f: "IND070", p: "Finalizado", ini: -55, dias: 20, ven: -15, fin: -18, eq: "MADRID", pr: "prioridad 2", v: [lucia], r: ane, res: "FAVORABLE", dict: 2026117 },
-    { t: "Cerramientos y ventanas en edificio de oficinas", c: "SOCOTEC", f: "TER030", p: "Dictamen Enviado", ini: -48, dias: 15, ven: -10, fin: -12, eq: "ALICANTE", pr: "prioridad 03", v: [sergio], r: marta, res: "FAVORABLE", dict: 2026121 },
-    { t: "Cogeneración en industria cerámica", c: "MANCAE", f: "IND090", p: "Desestimado", ini: -35, dias: 30, ven: 5, eq: "ALICANTE", pr: "prioridad 2", v: [irene] },
-    { t: "Climatización con free-cooling en centro de datos", c: "I2SER", f: "TER090", p: "En verificación", ini: -9, dias: 18, ven: 25, eq: "MADRID", pr: "prioridad 1", v: [ane, sergio] },
-    { t: "Sustitución de quemadores en horno", c: "BALANTIA", f: "IND060", p: "Finalizado", ini: -70, dias: 25, ven: -30, fin: -33, eq: "PAIS VASCO", pr: "prioridad 2", v: [marta], r: javier, res: "Fav. inex. NO imp.", dict: 2026098 },
-    { t: "Paneles solares térmicos en residencia", c: "Vivendio", f: "RES020", p: "No se puede emitir dictamen", ini: -28, dias: 10, ven: -8, eq: "MADRID", pr: "prioridad 03", v: [lucia], res: "No dictamen" },
-    { t: "Mejora de rendimiento en red de aire comprimido", c: "EDISON", f: "IND015", p: "En verificación", ini: -6, dias: 10, ven: 9, eq: "ALICANTE", pr: "prioridad 2", v: [javier] },
+  // ── Usuarios ──
+  const hash = cifrar(CONTRASENA);
+  const EMPLEADOS = [
+    { nombre: "Ane Etxeberria", email: "ane.etxeberria@demo.margube.com", rol: "verificador" },
+    { nombre: "Javier Molina", email: "javier.molina@demo.margube.com", rol: "verificador" },
+    { nombre: "Lucía Ortega", email: "lucia.ortega@demo.margube.com", rol: "revisor" },
+    { nombre: "Marta Ibáñez", email: "marta.ibanez@demo.margube.com", rol: "coordinacion" },
+    { nombre: "Sergio Prieto", email: "sergio.prieto@demo.margube.com", rol: "verificador" },
+    { nombre: "Irene Soler", email: "irene.soler@demo.margube.com", rol: "revisor" },
   ];
+  const ids = {};
+  for (const e of EMPLEADOS) {
+    const { rows } = await db.query("SELECT id, email FROM usuario WHERE nombre = $1 OR email = $2 ORDER BY id LIMIT 1", [e.nombre, e.email]);
+    if (rows[0]) {
+      // Se completa el usuario existente sin pisar un correo real
+      if (!rows[0].email) await db.query("UPDATE usuario SET email = $1, rol = $2, hash_contrasena = $3, activo = true WHERE id = $4", [e.email, e.rol, hash, rows[0].id]);
+      ids[e.nombre] = rows[0].id;
+    } else {
+      const r = await db.query("INSERT INTO usuario (nombre, email, rol, hash_contrasena) VALUES ($1, $2, $3, $4) RETURNING id", [e.nombre, e.email, e.rol, hash]);
+      ids[e.nombre] = r.rows[0].id;
+    }
+  }
 
-  let n = 140;
-  for (const x of verificaciones) {
-    const inicio = atras(sumar(hoy, x.ini));
-    const entrada = sumar(inicio, -7);
-    const vencimiento = sumar(hoy, x.ven);
-    const fechaPausa = x.pausa !== undefined ? atras(sumar(hoy, x.pausa)) : null;
-    const pausados = x.pausados ?? 0;
-    const finalizado = x.fin !== undefined ? atras(sumar(hoy, x.fin)) : null;
-    const finPrevista = enesimo(inicio, x.dias + pausados);
-    const horas = x.dias * 6;
-    const consumidos = Math.max(0, contar(inicio, finalizado ?? hoy) - pausados);
-    const creado = new Date(Date.now() - (Math.max(1, -x.ini + 7) * 86_400_000));
-    const modificado = new Date(Date.now() - Math.max(0, Math.min(-x.ini, 9)) * 3_600_000 * 5);
-    const { rows } = await cliente.query(
-      `INSERT INTO seguimiento_verificacion
-        (title, clientes, numero_expediente, fecha_entrada, fecha_vencimiento, horas_previstas, progreso, horas_realizadas, numero_dictamen,
-         revisor_tecnico_id, revision_tecnica, fecha_envio, resultado, equipo, importe, numero_factura, prioridad, fecha_inicio, tipo_ficha,
-         fecha_finalizado_verificacion, dias_trabajo, fecha_fin_prevista, dias_pausados, fecha_pausa, creado, modificado)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) RETURNING id`,
+  const { rows: clientes } = await db.query("SELECT id, nombre FROM cliente");
+  const cli = (nombre) => {
+    const c = clientes.find((x) => x.nombre === nombre);
+    if (!c) throw new Error(`Falta el cliente «${nombre}» en el catálogo (ejecuta antes las migraciones).`);
+    return c.id;
+  };
+  for (const [nombre, email, empresa] of [
+    ["Laura Gómez (Naturgy)", "portal.naturgy@demo.margube.com", "NATURGY Retail"],
+    ["Pablo Ruiz (Greenflex)", "portal.greenflex@demo.margube.com", "Greenflex"],
+  ]) {
+    await db.query(
+      `INSERT INTO usuario (nombre, email, rol, hash_contrasena, cliente_id) VALUES ($1, $2, 'cliente', $3, $4)
+       ON CONFLICT (email) DO NOTHING`,
+      [nombre, email, hash, cli(empresa)],
+    );
+  }
+
+  const ANE = ids["Ane Etxeberria"], JAVIER = ids["Javier Molina"], LUCIA = ids["Lucía Ortega"], MARTA = ids["Marta Ibáñez"], SERGIO = ids["Sergio Prieto"], IRENE = ids["Irene Soler"];
+
+  // ── Preacuerdos ──
+  const fechaCodigo = (iso) => iso.replaceAll("-", "");
+  const PREACUERDOS = [
+    // [días atrás, ficha, ref, cliente, estado, prioridad, oferta, confirmación, asignados, etiquetas, descripción, días desde estado]
+    [40, "RES020", "A113", "NATURGY Retail", "finalizado", 1, "firmada", "confirmado", [MARTA], ["Cerrado"], "Sustitución de calderas en bloque de viviendas", 20, true],
+    [35, "TER040", "B221", "Greenflex", "finalizado", 0, "firmada", "confirmado", [MARTA, ANE], ["Fase progreso"], "Recuperación de calor en proceso industrial", 25, true],
+    [30, "IND010", "C017", "Enerlyeco", "finalizado", 2, "firmada", "confirmado", [MARTA], [], "Variadores de frecuencia en bombeo", 18, true],
+    [28, "TRA030", "D402", "Dyneff", "finalizado", 1, "firmada", "confirmado", [JAVIER], [], "Renovación de flota con vehículos eficientes", 15, true],
+    [26, "RES060", "E115", "NATURGY Retail", "finalizado", 2, "firmada", "confirmado", [MARTA], [], "Aislamiento de fachada (SATE)", 12, true],
+    [22, "TER110", "F330", "Effic", "finalizado", 3, "firmada", "confirmado", [MARTA], [], "Bomba de calor en hotel", 10, true],
+    [20, "RES020", "G118", "Greenflex", "finalizado", 1, "firmada", "confirmado", [ANE], [], "Calderas de condensación en comunidad", 8, true],
+    [18, "IND050", "H021", "Stratenergy", "finalizado", 0, "firmada", "confirmado", [MARTA], ["Incidencias relevantes"], "Optimización de aire comprimido", 6, true],
+    [12, "TER070", "J440", "Nexus", "en_curso", 1, "firmada", "pendiente", [MARTA, SERGIO], ["Fase progreso"], "Iluminación LED en nave logística", 5, false],
+    [10, "RES080", "K905", "Delcae", "pend_subsanar", 2, "enviada", "pendiente", [JAVIER], ["Incidencias relevantes"], "Falta documentación de la factura de la instalación", 6, false],
+    [8, "IND010", "L112", "Leyton", "en_curso", 1, "enviada", "pendiente", [MARTA], [], "Motores IE4 en línea de envasado", 4, false],
+    [6, "TER040", "M073", "Dosfer", "no_iniciado", 3, "pendiente", "pendiente", [], [], "Free-cooling en centro de datos", 6, false],
+    [5, "RES020", "N808", "NATURGY Retail", "parado", 2, "enviada", "pendiente", [ANE], [], "A la espera de respuesta del cliente", 3, false],
+    [4, "TRA030", "P219", "Vivendio", "no_continua", null, "rechazada", "pendiente", [MARTA], ["Cerrado"], "El cliente no continúa", 2, false],
+    [2, "IND050", "Q031", "Greenflex", "en_curso", 0, "firmada", "pendiente", [MARTA], [], "Pendiente de confirmar paso a verificación", 1, false],
+  ];
+  const preIds = [];
+  for (const [atras, ficha, ref, cliente, estado, prioridad, oferta, confirmacion, asignados, etiquetas, descripcion, desde] of PREACUERDOS) {
+    const entrada = sumar(hoy, -atras);
+    const codigo = `PRE_${fechaCodigo(entrada)}_${ficha}_${ref}_(${cliente.split(" ")[0].toUpperCase()})`;
+    const firmada = oferta === "firmada" ? sumar(entrada, 3) : null;
+    const { rows } = await db.query(
+      `INSERT INTO preacuerdo (codigo, cliente_id, descripcion, estado, estado_desde, prioridad, etiquetas, fecha_entrada, fecha_inicio, fecha_vencimiento,
+         fecha_envio_pre, oferta_crm, fecha_oferta_firmada, acuerdo_estado, confirmacion_verificacion, modificado)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now()) RETURNING id`,
       [
-        x.t, x.c, `EXP-2026-${String(n++).padStart(4, "0")}`, entrada, vencimiento, horas, x.p, Math.round(consumidos * 5.5), x.dict ?? null,
-        x.r ?? null, !!x.r, finalizado, x.res ?? null, x.eq, `${(x.dias * 410).toLocaleString("es-ES")} €`, finalizado ? `F-26/${String(n).padStart(4, "0")}` : null,
-        x.pr, inicio, x.f, finalizado, x.dias, finPrevista, pausados, fechaPausa, creado, modificado,
+        codigo, cli(cliente), descripcion, estado, haceLaborables(desde), prioridad, etiquetas, entrada, sumar(entrada, 1),
+        estado === "finalizado" || estado === "no_continua" ? null : sumar(hoy, [2, 5, 9, 0, 14][atras % 5]),
+        sumar(entrada, 2), oferta, firmada, oferta === "firmada" ? "firmado" : "pendiente", confirmacion,
       ],
     );
-    for (const p of x.v) await cliente.query(`INSERT INTO "_VerificacionVerificadores" ("A","B") VALUES ($1,$2)`, [p, rows[0].id]);
+    const id = rows[0].id;
+    preIds.push({ id, codigo, cliente, confirmado: confirmacion === "confirmado", entrada, ficha });
+    for (const u of asignados) await db.query(`INSERT INTO "_PreacuerdoAsignados" ("A","B") VALUES ($1,$2) ON CONFLICT DO NOTHING`, [id, u]);
+    await db.query(
+      "INSERT INTO historial_estado (entidad, entidad_id, estado_anterior, estado_nuevo, usuario_id, usuario_nombre, fecha) VALUES ('preacuerdo',$1,NULL,'no_iniciado',$2,'Marta Ibáñez',$3)",
+      [id, MARTA, `${entrada}T09:00:00Z`],
+    );
+    if (estado !== "no_iniciado")
+      await db.query(
+        "INSERT INTO historial_estado (entidad, entidad_id, estado_anterior, estado_nuevo, usuario_id, usuario_nombre, fecha) VALUES ('preacuerdo',$1,'no_iniciado',$2,$3,'Marta Ibáñez',$4)",
+        [id, estado, MARTA, `${haceLaborables(desde)}T10:30:00Z`],
+      );
   }
 
-  // ── Seguimiento preacuerdo ──
-  const preacuerdos = [
-    { t: "Oferta para auditoría de planta de cogeneración", c: "Dyneff", p: "En curso", pr: "Prioridad 1", ent: -6, ven: 5, a: [ane], crm: "oferta CRM pendiente", ac: "acuerdo pendiente" },
-    { t: "Paquete de fichas industriales 2027", c: "enerlyeco", p: "No iniciado", pr: "prioridad 2", ent: -1, ven: 14, a: [], crm: null, ac: null },
-    { t: "Incidencia en documentación de expediente anterior", c: "greenflex", p: "Pend. Subsanar", pr: "INCIDENCIAS RELEVANTES", ent: -9, ven: 1, a: [lucia, javier], crm: "oferta CRM enviado", ac: "acuerdo enviado" },
-    { t: "Renovación de acuerdo marco anual", c: "NATURGY industrial", p: "Finalizado", pr: "cerrado", ent: -40, ven: -10, firmada: -12, a: [marta], crm: "Oferta CRM firmada", ac: "acuerdo firmado", conf: "CONFIRMADO" },
-    { t: "Ampliación a centros de Levante", c: "SOCOTEC", p: "En curso", pr: "prioridad 2", ent: -15, ven: 10, a: [sergio], crm: "oferta CRM enviado", ac: "acuerdo enviado" },
-    { t: "Revisión de tarifas por volumen", c: "LEYTON", p: "PARADO", pr: "prioridad 3", ent: -20, ven: 20, a: [irene], crm: "oferta CRM pendiente", ac: "acuerdo pendiente" },
-    { t: "Propuesta para programa de eficiencia en retail", c: "NATURGY Retaill", p: "No iniciado", pr: "prioridad 2", ent: 0, ven: 21, a: [ane, irene], crm: null, ac: null },
-    { t: "Verificación urgente de lote de fichas TER", c: "CAEX", p: "En curso", pr: "prioridad 0", ent: -4, ven: 0, a: [javier], crm: "oferta CRM enviado", ac: "acuerdo enviado" },
-    { t: "Consulta sobre ficha de climatización", c: "AYLUZ", p: "No continua", pr: "cerrado", ent: -30, ven: -12, a: [lucia], crm: null, ac: null },
-    { t: "Acuerdo para verificaciones en el País Vasco", c: "ALFACAE", p: "Finalizado", pr: "Fase progreso", ent: -25, ven: -3, firmada: -4, a: [marta, sergio], crm: "Oferta CRM firmada", ac: "acuerdo firmado", conf: "PENDIENTE" },
-    { t: "Presupuesto de formación a técnicos del cliente", c: "I2SER", p: "En curso", pr: "Prioridad 1", ent: -3, ven: 3, a: [sergio], crm: "oferta CRM pendiente", ac: "acuerdo pendiente" },
-    { t: "Integración con su gestor documental", c: "EDISON", p: "No iniciado", pr: "prioridad 3", ent: -2, ven: 35, a: [], crm: null, ac: null },
+  // ── Expedientes (de los preacuerdos confirmados) ──
+  // [estado, equipo, verificadores, revisor, días de trabajo, días desde inicio, dictamen?, factura?, importe]
+  const EXPEDIENTES = [
+    ["en_verificacion", "pais_vasco", [ANE], LUCIA, 20, 12, false, null, 1850],
+    ["planificacion_tecnica", "madrid", [JAVIER, SERGIO], IRENE, 15, 3, false, null, 2400],
+    ["pend_subsanar", "alicante", [SERGIO], LUCIA, 18, 14, false, null, 1200],
+    ["dictamen_enviado", "madrid", [JAVIER], IRENE, 10, 16, true, null, 2100],
+    ["dictamen_enviado", "pais_vasco", [ANE], LUCIA, 12, 20, true, "F-2026-0412", 1650],
+    ["parado", "alicante", [SERGIO], IRENE, 15, 9, false, null, 900],
+    ["pend_inicio", "madrid", [], null, 20, null, false, null, 3000],
+    ["en_verificacion", "pais_vasco", [ANE, JAVIER], LUCIA, 8, 7, false, null, 1400],
   ];
-  for (const [i, x] of preacuerdos.entries()) {
-    const entrada = sumar(hoy, x.ent);
-    const firmada = x.firmada !== undefined ? sumar(hoy, x.firmada) : null;
-    const creado = new Date(Date.now() - Math.max(0.2, -x.ent) * 86_400_000);
-    const modificado = new Date(Date.now() - (i % 4) * 7_200_000 - 600_000);
-    const { rows } = await cliente.query(
-      `INSERT INTO seguimiento_preacuerdo
-        (title, descripcion, progreso, fecha_entrada, fecha_vencimiento, notas, acuerdo_texto, acuerdo_opcion, cliente, prioridad,
-         presupuesto_crm_expediente, fecha_envio_pre, fecha_oferta_firmada, confirmacion_paso_verificacion, fecha_inicio, creado, modificado)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+  const confirmados = preIds.filter((p) => p.confirmado);
+  for (let i = 0; i < confirmados.length && i < EXPEDIENTES.length; i++) {
+    const pre = confirmados[i];
+    const [estado, equipo, verificadores, revisor, dias, haceInicio, dictamen, factura, importe] = EXPEDIENTES[i];
+    const numero = pre.codigo.replace(/^PRE_/, "");
+    const inicio = haceInicio === null ? null : haceLaborables(haceInicio);
+    const pausados = estado === "parado" ? 0 : i === 0 ? 2 : 0;
+    const fechaPausa = estado === "parado" ? haceLaborables(3) : null;
+    const vencimiento = inicio ? enesimo(inicio, dias + pausados) : null;
+    const desde = estado === "pend_subsanar" ? haceLaborables(5) : estado === "parado" ? fechaPausa : haceLaborables(2);
+    const envio = dictamen ? haceLaborables(2) : null;
+    const { rows } = await db.query(
+      `INSERT INTO expediente (numero_expediente, preacuerdo_id, cliente_id, equipo, tipo_ficha, revisor_tecnico_id, revision_tecnica, estado, estado_desde, prioridad,
+         fecha_entrada, fecha_inicio, fecha_vencimiento, horas_previstas, horas_realizadas, n_dictamen, fecha_envio_dictamen, resultado, fecha_finalizado,
+         importe, descuento_pct, n_factura, dias_trabajo, dias_pausados, fecha_pausa, notas_verificador, modificado)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26, now()) RETURNING id`,
       [
-        x.t, `Petición recibida de ${x.c}. Revisar alcance, plazos y documentación necesaria antes de preparar la oferta.`, x.p, entrada, sumar(hoy, x.ven),
-        x.crm ? "Seguimiento semanal con el cliente." : null, x.ac === "acuerdo firmado" ? "Firmado por ambas partes" : null, x.ac, x.c, x.pr,
-        x.crm, x.crm ? sumar(entrada, 3) : null, firmada, x.conf ?? null, x.p === "No iniciado" ? null : sumar(entrada, 1), creado, modificado,
+        numero, pre.id, cli(pre.cliente), equipo, pre.ficha, revisor, dictamen, estado, desde, i % 4,
+        sumar(pre.entrada, 5), inicio, vencimiento, dias * 6, inicio ? Math.round(haceInicio * 4.5) : 0,
+        dictamen ? 2026100 + i : null, envio, dictamen ? (i % 2 ? "favorable" : "fav_inexistente_no_imp") : null, null,
+        importe, i % 3 === 0 ? 10 : null, factura, dias, pausados, fechaPausa,
+        i === 2 ? "Pedida al cliente la factura de la instalación y fotos de la placa." : null,
       ],
     );
-    for (const p of x.a) await cliente.query(`INSERT INTO "_PreacuerdoAsignadoA" ("A","B") VALUES ($1,$2)`, [p, rows[0].id]);
+    const id = rows[0].id;
+    for (const u of verificadores) await db.query(`INSERT INTO "_ExpedienteVerificadores" ("A","B") VALUES ($1,$2) ON CONFLICT DO NOTHING`, [id, u]);
+    const pasos = { pend_inicio: [], planificacion_tecnica: ["planificacion_tecnica"], en_verificacion: ["planificacion_tecnica", "en_verificacion"], pend_subsanar: ["planificacion_tecnica", "en_verificacion", "pend_subsanar"], parado: ["planificacion_tecnica", "en_verificacion", "parado"], dictamen_enviado: ["planificacion_tecnica", "en_verificacion", "dictamen_enviado"] }[estado];
+    await db.query(
+      "INSERT INTO historial_estado (entidad, entidad_id, estado_anterior, estado_nuevo, usuario_nombre, fecha) VALUES ('expediente',$1,NULL,'pend_inicio','Automatización',$2)",
+      [id, `${sumar(pre.entrada, 5)}T08:00:00Z`],
+    );
+    let anterior = "pend_inicio";
+    for (let k = 0; k < pasos.length; k++) {
+      await db.query(
+        "INSERT INTO historial_estado (entidad, entidad_id, estado_anterior, estado_nuevo, usuario_id, usuario_nombre, fecha) VALUES ('expediente',$1,$2,$3,$4,$5,$6)",
+        [id, anterior, pasos[k], MARTA, "Marta Ibáñez", `${k === pasos.length - 1 ? desde : sumar(inicio ?? hoy, k)}T11:00:00Z`],
+      );
+      anterior = pasos[k];
+    }
+    if (i < 3)
+      await db.query("INSERT INTO comentario (texto, autor, autor_id, expediente_id, creado) VALUES ($1,$2,$3,$4,$5)", [
+        ["Visita técnica realizada; pendiente de revisar las mediciones.", "Planificada la visita para la semana que viene.", "El cliente envía la documentación el lunes."][i],
+        i === 1 ? "Javier Molina" : i === 2 ? "Sergio Prieto" : "Ane Etxeberria",
+        i === 1 ? JAVIER : i === 2 ? SERGIO : ANE,
+        id,
+        `${haceLaborables(1)}T12:00:00Z`,
+      ]);
   }
 
-  // ── Algunos comentarios ──
-  const { rows: ultimas } = await cliente.query("SELECT id FROM seguimiento_verificacion ORDER BY id DESC LIMIT 16");
-  const ids = ultimas.map((r) => r.id).reverse();
-  const comentarios = [
-    [ids[0], "Javier Molina", "Visita a planta programada para el jueves."],
-    [ids[1], "Lucía Ortega", "Falta el certificado del fabricante; lo he pedido al cliente."],
-    [ids[3], "Marta Ibáñez", "Parado a la espera de las facturas de la instalación."],
-    [ids[8], "Ane Etxeberria", "Vamos por encima de los días previstos: hay que hablar con el cliente."],
-  ];
-  for (const [id, autor, texto] of comentarios) await cliente.query("INSERT INTO comentario (texto, autor, verificacion_id) VALUES ($1,$2,$3)", [texto, autor, id]);
-
-  await cliente.query("COMMIT");
-  console.log(`Listo: ${personas.length} personas, ${verificaciones.length} verificaciones, ${preacuerdos.length} preacuerdos y ${comentarios.length} comentarios.`);
+  await db.query("COMMIT");
+  console.log(`Datos de demostración creados: ${PREACUERDOS.length} preacuerdos, ${Math.min(confirmados.length, EXPEDIENTES.length)} expedientes.`);
+  console.log(`Usuarios de prueba (contraseña «${CONTRASENA}»):`);
+  for (const e of EMPLEADOS) console.log(`  ${e.rol.padEnd(13)} ${e.email}`);
+  console.log("  cliente       portal.naturgy@demo.margube.com   (portal: /portal/acceso)");
+  console.log("  cliente       portal.greenflex@demo.margube.com");
 } catch (e) {
-  await cliente.query("ROLLBACK").catch(() => {});
-  console.error("No se han cargado los datos:", e.message);
+  await db.query("ROLLBACK").catch(() => {});
+  console.error(e);
   process.exitCode = 1;
 } finally {
-  await cliente.end();
+  await db.end();
 }

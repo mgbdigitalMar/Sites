@@ -1,14 +1,14 @@
 /**
- * Vista común de los elementos de las dos listas. Cada lista conserva sus propios
- * campos y opciones (src/lib/listas.ts); aquí se traduce cada elemento a un
- * "item" con la información que comparten (cliente, progreso, responsables,
- * fechas) para el inicio, el calendario, los clientes y los plazos.
+ * Vista común de preacuerdos y expedientes. Cada lista conserva sus propios campos
+ * (src/lib/listas.ts); aquí se traduce cada elemento a un «item» con lo que
+ * comparten (cliente, estado, responsables, fechas) para el inicio, el calendario,
+ * los clientes, los plazos y el cuadro de mando.
  */
-import type { FechaISO } from "./fechas";
+import { diaSemana, sumarDias, type FechaISO } from "./fechas";
 import type { ListaSlug } from "./listas";
 import type { Elemento, PersonaRef } from "./tipos";
 
-/** Fase del flujo de trabajo a la que corresponde cada opción de «Progreso» */
+/** Fase del flujo de trabajo a la que corresponde cada estado */
 export type Fase = "pendiente" | "preparacion" | "curso" | "subsanar" | "parado" | "finalizado" | "descartado";
 
 export const FASES: readonly Fase[] = ["pendiente", "preparacion", "curso", "subsanar", "parado", "finalizado", "descartado"];
@@ -23,33 +23,46 @@ export const FASE_INFO: Record<Fase, { nombre: string; texto: string; fondo: str
   descartado: { nombre: "Descartado", texto: "text-ink-3", fondo: "bg-sunken", barra: "bg-ink-3", paso: 4 },
 };
 
+/** Fase de cada estado (por su etiqueta visible) */
 export const FASE_DE_PROGRESO: Record<ListaSlug, Record<string, Fase>> = {
-  "seguimiento-verificacion": {
-    "Pendnt. Inicio": "pendiente",
-    "Planificación técnica": "preparacion",
-    "Pend. Subsanar (-3 días)": "subsanar",
-    "Pend. Subsanar (+3 días)": "subsanar",
-    "En verificación": "curso",
-    Finalizado: "finalizado",
-    Parado: "parado",
-    Desestimado: "descartado",
-    "Dictamen Enviado": "finalizado",
-    "No se puede emitir dictamen": "descartado",
-  },
-  "seguimiento-preacuerdo": {
+  preacuerdos: {
     "No iniciado": "pendiente",
     "En curso": "curso",
-    "No continua": "descartado",
-    "Pend. Subsanar": "subsanar",
+    "Pend. subsanar": "subsanar",
+    Parado: "parado",
+    "No continúa": "descartado",
     Finalizado: "finalizado",
-    PARADO: "parado",
+  },
+  expedientes: {
+    "Pend. inicio": "pendiente",
+    "Planificación técnica": "preparacion",
+    "En verificación": "curso",
+    "Pend. subsanar": "subsanar",
+    Parado: "parado",
+    Finalizado: "finalizado",
+    "Dictamen enviado": "finalizado",
+    "No se puede emitir dictamen": "descartado",
+    Desestimado: "descartado",
   },
 };
 
-/** Opción de «Progreso» que significa pausa y la que se usa al reanudar */
+/** Estado que significa pausa, el que se usa al reanudar y el de cierre */
 export const PROGRESO_PAUSA: Record<ListaSlug, { pausa: string; reanudar: string; finalizado: string }> = {
-  "seguimiento-verificacion": { pausa: "Parado", reanudar: "En verificación", finalizado: "Finalizado" },
-  "seguimiento-preacuerdo": { pausa: "PARADO", reanudar: "En curso", finalizado: "Finalizado" },
+  preacuerdos: { pausa: "Parado", reanudar: "En curso", finalizado: "Finalizado" },
+  expedientes: { pausa: "Parado", reanudar: "En verificación", finalizado: "Finalizado" },
+};
+
+export const ESTADO_SUBSANAR = "Pend. subsanar";
+
+/** Nombre de cada fase para el cliente (portal y correos), sin la jerga interna de las listas */
+export const FASE_CLIENTE: Record<Fase, string> = {
+  pendiente: "Pendiente de inicio",
+  preparacion: "En preparación",
+  curso: "En curso",
+  subsanar: "Pendiente de documentación",
+  parado: "En pausa",
+  finalizado: "Finalizado",
+  descartado: "Cerrado sin continuar",
 };
 
 export const faseDe = (lista: ListaSlug, progreso: string | null | undefined): Fase =>
@@ -57,88 +70,133 @@ export const faseDe = (lista: ListaSlug, progreso: string | null | undefined): F
 
 export const cerrada = (f: Fase) => f === "finalizado" || f === "descartado";
 
-export const LISTA_CORTA: Record<ListaSlug, { nombre: string; prefijo: string; singular: string }> = {
-  "seguimiento-verificacion": { nombre: "Verificación", prefijo: "VER", singular: "verificación" },
-  "seguimiento-preacuerdo": { nombre: "Preacuerdo", prefijo: "PRE", singular: "preacuerdo" },
+export const LISTA_CORTA: Record<ListaSlug, { nombre: string; singular: string; articulo: string }> = {
+  preacuerdos: { nombre: "Preacuerdos", singular: "preacuerdo", articulo: "el preacuerdo" },
+  expedientes: { nombre: "Expedientes", singular: "expediente", articulo: "el expediente" },
 };
 
-/** Clave estable de cliente: las dos listas escriben los nombres con mayúsculas distintas */
-export function claveCliente(nombre: string): string {
-  return nombre.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-/** Nivel numérico de las opciones «prioridad N» (0 = la más alta) */
+/** Nivel numérico de las opciones «Prioridad N» (0 = la más alta) */
 export function nivelPrioridad(prioridad: string | null): number | null {
   if (!prioridad) return null;
-  if (/incidencias/i.test(prioridad)) return 0;
   const m = prioridad.match(/prioridad\s*0*(\d)/i);
   return m ? Number(m[1]) : null;
+}
+
+/** Tipo de ficha (RES020, TRA050, TER040…) contenido en un código o número de expediente */
+export function extraerTipoFicha(codigo: string | null | undefined): string | null {
+  const m = (codigo ?? "").toUpperCase().match(/(?:^|[_\s-])([A-Z]{3}\d{3})(?=$|[_\s-])/);
+  return m ? m[1] : null;
+}
+
+/** Número de expediente que corresponde a un código de preacuerdo (sin «PRE_») */
+export function numeroDesdeCodigo(codigo: string): string {
+  return codigo.trim().replace(/^PRE_/i, "");
+}
+
+/**
+ * Días laborables completos que lleva un elemento en su estado actual.
+ * Se cuentan desde el día siguiente al cambio hasta hoy.
+ */
+export function laborablesDesde(desdeISO: string, hoy: FechaISO, festivos: ReadonlySet<FechaISO>): number {
+  let d = sumarDias(desdeISO.slice(0, 10) as FechaISO, 1);
+  let n = 0;
+  for (let guardia = 0; d <= hoy && guardia < 2000; guardia++, d = sumarDias(d, 1)) {
+    const s = diaSemana(d);
+    if (s !== 0 && s !== 6 && !festivos.has(d)) n++;
+  }
+  return n;
+}
+
+/** «Pend. subsanar» es un único estado: la interfaz indica si lleva más de 3 días laborables */
+export const UMBRAL_SUBSANAR = 3;
+
+export interface Vinculo {
+  lista: ListaSlug;
+  id: number;
+  codigo: string;
 }
 
 export interface Item {
   lista: ListaSlug;
   id: number;
-  /** Referencia corta: VER-12, PRE-7 */
+  /** Código del preacuerdo o número de expediente */
   codigo: string;
   titulo: string;
   descripcion: string | null;
   cliente: string | null;
+  /** Id del cliente en el catálogo, como texto (clave de la ficha de cliente) */
   clienteClave: string | null;
   progreso: string | null;
   fase: Fase;
+  estadoDesde: string;
   prioridad: string | null;
   nivel: number | null;
   responsables: PersonaRef[];
+  verificadores: PersonaRef[];
+  revisor: PersonaRef | null;
+  equipo: string | null;
+  tipoFicha: string | null;
   entrada: FechaISO | null;
   inicio: FechaISO | null;
   vencimiento: FechaISO | null;
-  finPrevista: FechaISO | null;
   finalizado: FechaISO | null;
   diasTrabajo: number | null;
   diasPausados: number;
   fechaPausa: FechaISO | null;
-  expediente: string | null;
-  compartido: boolean;
+  vinculo: Vinculo | null;
+  /** Expediente con dictamen enviado que aún no tiene factura ni está marcado como no facturable */
+  pendienteFactura: boolean;
+  /** Preacuerdo con la verificación confirmada pero sin expediente vinculado */
+  confirmadoSinExpediente: boolean;
   creado: string;
   modificado: string;
 }
 
 const s = (v: unknown) => (typeof v === "string" && v ? v : null);
 const n = (v: unknown) => (typeof v === "number" ? v : null);
+const ref = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as PersonaRef) : null);
+const refs = (v: unknown) => (Array.isArray(v) ? (v as PersonaRef[]) : []);
 
 export function aItem(lista: ListaSlug, el: Elemento): Item {
   const v = el.valores;
-  const ver = lista === "seguimiento-verificacion";
-  const cliente = s(ver ? v.clientes : v.cliente);
-  const responsables = ver
-    ? [...((v.verificadores as PersonaRef[]) ?? []), ...(v.revisorTecnico ? [v.revisorTecnico as PersonaRef] : [])].filter(
-        (p, i, arr) => arr.findIndex((x) => x.id === p.id) === i,
-      )
-    : ((v.asignadoA as PersonaRef[]) ?? []);
+  const exp = lista === "expedientes";
+  const verificadores = exp ? refs(v.verificadores) : [];
+  const revisor = exp ? ref(v.revisorTecnico) : null;
+  const responsables = exp
+    ? [...verificadores, ...(revisor ? [revisor] : [])].filter((p, i, arr) => arr.findIndex((x) => x.id === p.id) === i)
+    : refs(v.asignados);
   const prioridad = s(v.prioridad);
+  const codigo = (exp ? s(v.numeroExpediente) : s(v.codigo)) ?? `#${el.id}`;
+  const enlace = ref(exp ? v.preacuerdo : v.expediente);
+  const tipoFicha = exp ? s(v.tipoFicha) : null;
   return {
     lista,
     id: el.id,
-    codigo: `${LISTA_CORTA[lista].prefijo}-${el.id}`,
-    titulo: s(v.title) ?? "(sin título)",
-    descripcion: ver ? s(v.tipoFicha) : s(v.descripcion),
-    cliente,
-    clienteClave: cliente ? claveCliente(cliente) : null,
+    codigo,
+    titulo: codigo,
+    descripcion: exp ? [tipoFicha, s(v.equipo)].filter(Boolean).join(" · ") || null : s(v.descripcion),
+    cliente: s(v.cliente),
+    clienteClave: el.meta.clienteId === null ? null : String(el.meta.clienteId),
     progreso: s(v.progreso),
     fase: faseDe(lista, s(v.progreso)),
+    estadoDesde: el.meta.estadoDesde,
     prioridad,
     nivel: nivelPrioridad(prioridad),
     responsables,
+    verificadores,
+    revisor,
+    equipo: exp ? s(v.equipo) : null,
+    tipoFicha,
     entrada: s(v.fechaEntrada),
     inicio: s(v.fechaInicio),
     vencimiento: s(v.fechaVencimiento),
-    finPrevista: ver ? s(v.fechaFinPrevista) : null,
-    finalizado: ver ? (s(v.fechaFinalizadoVerificacion) ?? s(v.fechaEnvio)) : s(v.fechaOfertaFirmada),
-    diasTrabajo: ver ? n(v.diasTrabajo) : null,
-    diasPausados: ver ? (n(v.diasPausados) ?? 0) : 0,
-    fechaPausa: ver ? s(v.fechaPausa) : null,
-    expediente: ver ? s(v.numeroExpediente) : s(v.presupuestoCrmExpediente),
-    compartido: ver ? !!s(v.clienteCompartidoId) : false,
+    finalizado: exp ? (s(v.fechaFinalizado) ?? s(v.fechaEnvioDictamen)) : s(v.fechaOfertaFirmada),
+    diasTrabajo: exp ? n(v.diasTrabajo) : null,
+    diasPausados: exp ? (n(v.diasPausados) ?? 0) : 0,
+    fechaPausa: exp ? s(v.fechaPausa) : null,
+    vinculo: enlace ? { lista: exp ? "preacuerdos" : "expedientes", id: enlace.id, codigo: enlace.nombre } : null,
+    pendienteFactura: exp && s(v.progreso) === "Dictamen enviado" && !s(v.nFactura) && v.noFacturable !== true,
+    confirmadoSinExpediente: !exp && s(v.confirmacionVerificacion) === "Confirmado" && !enlace,
     creado: el.meta.creado,
     modificado: el.meta.modificado,
   };

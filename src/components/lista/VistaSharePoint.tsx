@@ -18,8 +18,9 @@ interface Props {
   vista: Vista;
   items: Item[];
   seleccion: Set<number>;
-  onAlternar: (id: number) => void;
-  onVarios: (ids: number[], marcar: boolean) => void;
+  /** Sin estas funciones la tabla no muestra la columna de selección */
+  onAlternar?: (id: number) => void;
+  onVarios?: (ids: number[], marcar: boolean) => void;
   orden: { campo: string; asc: boolean } | null;
   onOrden: (campo: string) => void;
 }
@@ -108,8 +109,11 @@ function EncabezadoGrupo({ campo, clave, total, plegado, onAlternar, lista }: { 
 }
 
 function Tabla(p: Comun) {
-  const { hoy } = useDatos();
-  const columnas = p.vista.columnas.map((c) => obtenerCampo(p.lista, c));
+  const { hoy, porClave, diasSubsanar, permisos } = useDatos();
+  const ocultos = permisos.ocultos(p.lista.slug);
+  const columnas = p.vista.columnas.filter((c) => !ocultos.has(c)).map((c) => obtenerCampo(p.lista, c));
+  const seleccionable = !!p.onAlternar && !!p.onVarios;
+  const nCols = columnas.length + (seleccionable ? 1 : 0);
   const ids = p.grupos.flatMap((g) => g.filas.map((f) => f.id));
   const todas = ids.length > 0 && ids.every((id) => p.seleccion.has(id));
   const algunas = !todas && ids.some((id) => p.seleccion.has(id));
@@ -123,9 +127,11 @@ function Tabla(p: Comun) {
         </caption>
         <thead className="sticky top-0 z-(--z-sticky) text-xs text-ink-3">
           <tr>
-            <th scope="col" className="sticky left-0 z-1 w-11 border-b border-line bg-surface-2 py-2 pl-4">
-              <Checkbox marcado={todas ? true : algunas ? "indeterminate" : false} onCambio={(v) => p.onVarios(ids, v)} etiqueta="Seleccionar todas las filas" />
-            </th>
+            {seleccionable && (
+              <th scope="col" className="sticky left-0 z-1 w-11 border-b border-line bg-surface-2 py-2 pl-4">
+                <Checkbox marcado={todas ? true : algunas ? "indeterminate" : false} onCambio={(v) => p.onVarios!(ids, v)} etiqueta="Seleccionar todas las filas" />
+              </th>
+            )}
             {columnas.map((c) => {
               const activo = p.orden?.campo === c.clave;
               return (
@@ -151,7 +157,7 @@ function Tabla(p: Comun) {
         <tbody>
           {p.campoGrupo && p.grupos.length > 1 && (
             <tr>
-              <td colSpan={columnas.length + 1} className="border-b border-line px-4 py-1.5">
+              <td colSpan={nCols} className="border-b border-line px-4 py-1.5">
                 <button
                   type="button"
                   onClick={() => p.setPlegados(todosPlegados ? new Set() : new Set(p.grupos.map((g) => g.clave)))}
@@ -168,7 +174,7 @@ function Tabla(p: Comun) {
               <Fragment key={g.clave}>
                 {p.campoGrupo && (
                   <tr>
-                    <td colSpan={columnas.length + 1} className="border-b border-line bg-sunken/60 px-3 py-1.5">
+                    <td colSpan={nCols} className="border-b border-line bg-sunken/60 px-3 py-1.5">
                       <div className="sticky left-3 w-max">
                         <EncabezadoGrupo campo={p.campoGrupo} clave={g.clave} total={g.filas.length} plegado={plegado} onAlternar={() => p.alternarGrupo(g.clave)} lista={p.lista} />
                       </div>
@@ -178,20 +184,23 @@ function Tabla(p: Comun) {
                 {!plegado &&
                   g.filas.map((el) => {
                     const sel = p.seleccion.has(el.id);
-                    const titulo = String(el.valores.title || "(sin título)");
+                    const titulo = String(el.valores[p.lista.campoTitulo] || "(sin código)");
+                    const it = porClave.get(`${p.lista.slug}:${el.id}`);
                     return (
                       <tr key={el.id} className={cn("group transition-colors", sel ? "bg-brand-soft/60" : "hover:bg-surface-2")}>
-                        <td className={cn("sticky left-0 z-1 border-b border-line py-2 pl-4", sel ? "bg-brand-soft" : "bg-surface group-hover:bg-surface-2")}>
-                          <Checkbox marcado={sel} onCambio={() => p.onAlternar(el.id)} etiqueta={`Seleccionar ${titulo}`} />
-                        </td>
+                        {seleccionable && (
+                          <td className={cn("sticky left-0 z-1 border-b border-line py-2 pl-4", sel ? "bg-brand-soft" : "bg-surface group-hover:bg-surface-2")}>
+                            <Checkbox marcado={sel} onCambio={() => p.onAlternar!(el.id)} etiqueta={`Seleccionar ${titulo}`} />
+                          </td>
+                        )}
                         {columnas.map((c) => (
                           <td key={c.clave} className={cn("border-b border-line px-3 py-2", anchoColumna(c))}>
-                            {c.clave === "title" ? (
-                              <button type="button" onClick={() => ui$.abrir(p.lista.slug, el.id)} className="block max-w-full truncate text-left font-medium hover:text-brand hover:underline">
+                            {c.clave === p.lista.campoTitulo ? (
+                              <button type="button" onClick={() => ui$.abrir(p.lista.slug, el.id)} className="block max-w-full truncate text-left font-medium hover:text-brand hover:underline" title={titulo}>
                                 {titulo}
                               </button>
                             ) : (
-                              <Celda lista={p.lista.slug} campo={c} valor={el.valores[c.clave] as Valor} hoy={hoy} />
+                              <Celda lista={p.lista.slug} campo={c} valor={el.valores[c.clave] as Valor} hoy={hoy} diasSubsanar={c.clave === "progreso" && it ? diasSubsanar(it) : undefined} />
                             )}
                           </td>
                         ))}
@@ -208,7 +217,7 @@ function Tabla(p: Comun) {
 }
 
 function Tarjetas(p: Comun) {
-  const { porClave, plazoDe, hoy } = useDatos();
+  const { porClave, plazoDe, hoy, diasSubsanar } = useDatos();
   return (
     <div className="space-y-4">
       {p.grupos.map((g) => {
@@ -231,20 +240,17 @@ function Tarjetas(p: Comun) {
                   return (
                     <li key={el.id} className={cn("relative rounded-lg border border-line bg-surface p-3.5", sel && "border-brand bg-brand-soft/50")}>
                       <div className="flex items-start gap-3">
-                        <Checkbox marcado={sel} onCambio={() => p.onAlternar(el.id)} etiqueta={`Seleccionar ${it.titulo}`} className="relative z-1 mt-0.5" />
+                        {p.onAlternar && <Checkbox marcado={sel} onCambio={() => p.onAlternar!(el.id)} etiqueta={`Seleccionar ${it.titulo}`} className="relative z-1 mt-0.5" />}
                         <div className="min-w-0 flex-1">
                           <button type="button" onClick={() => ui$.abrir(p.lista.slug, el.id)} className="text-left text-sm font-medium after:absolute after:inset-0 after:rounded-lg">
                             {it.titulo}
                           </button>
-                          <p className="mt-0.5 truncate text-xs text-ink-3">
-                            <span className="tabular">{it.codigo}</span>
-                            {it.cliente && ` · ${it.cliente}`}
-                          </p>
+                          <p className="mt-0.5 truncate text-xs text-ink-3">{[it.cliente, it.descripcion].filter(Boolean).join(" · ") || "—"}</p>
                         </div>
                         {it.responsables.length > 0 && <GrupoAvatares personas={it.responsables} tamano={24} max={2} />}
                       </div>
-                      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-[30px] text-xs">
-                        <ProgresoChip lista={it.lista} progreso={it.progreso} />
+                      <div className={cn("mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs", p.onAlternar && "pl-[30px]")}>
+                        <ProgresoChip lista={it.lista} progreso={it.progreso} diasSubsanar={diasSubsanar(it)} />
                         {it.prioridad && <PrioridadIndicador prioridad={it.prioridad} nivel={it.nivel} conTexto />}
                         {plazo.estado !== "cerrado" && plazo.estado !== "sin-plazo" && <PlazoBadge estado={plazo.estado} />}
                         {venc && (

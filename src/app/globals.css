@@ -1,31 +1,38 @@
-/* Sistema de diseño de la intranet Margube. Identidad: cambie las variables de :root y [data-theme="dark"]. */
+/* Sistema de diseño de la intranet Margube. Identidad tomada de margube.com: azul #2251FF, marino #071033, Poppins. */
 @import "tailwindcss";
-@import "@fontsource-variable/instrument-sans/wdth.css";
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+@import "@fontsource/poppins/latin-700.css";
 @source not "../../margube-lists";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* ── Identidad Margube (provisional): cambie estos valores para aplicar la oficial ── */
+/* ── Identidad Margube (margube.com) ── */
 :root {
   color-scheme: light;
-  --canvas: #f3f5f6;
+  --canvas: #eff0f5;
   --surface: #ffffff;
-  --surface-2: #f7f9fa;
-  --sunken: #eaeef0;
-  --line: #e1e6e9;
-  --line-strong: #c9d1d6;
-  --ink: #12202a;
-  --ink-2: #3f4e58;
-  --ink-3: #5e6d77;
+  --surface-2: #f6f7fb;
+  --sunken: #e4e7f0;
+  --line: #e1e4ee;
+  --line-strong: #c8cee0;
+  --ink: #071033;
+  --ink-2: #39466f;
+  --ink-3: #56639a;
 
-  --brand: #0e6670;
-  --brand-hover: #0b5760;
-  --brand-soft: #e1f0f1;
-  --brand-ink: #0a4a52;
+  /* Azul Margube y marino corporativo */
+  --brand: #2251ff;
+  --brand-hover: #1a43e0;
+  --brand-soft: #e7ecff;
+  --brand-ink: #1a3ac8;
   --on-brand: #ffffff;
+  --marino: #071033;
+  --marino-2: #0e1a4a;
 
   --amber: #9a5a06;
-  --amber-fill: #e0a03c;
+  --amber-fill: #e1921f;
   --amber-soft: #fcf0dc;
   --danger: #c23a2b;
   --danger-soft: #fce8e5;
@@ -33,39 +40,41 @@
   --success-soft: #e1f2e8;
   --violet: #5b4fc4;
   --violet-soft: #ebe9fb;
-  --sky: #1f6fb5;
-  --sky-soft: #e3effa;
+  --sky: #0b71d9;
+  --sky-soft: #e2effc;
 
-  --glass: rgb(255 255 255 / 0.66);
-  --glass-strong: rgb(255 255 255 / 0.86);
-  --glass-edge: rgb(18 32 42 / 0.09);
+  --glass: rgb(255 255 255 / 0.7);
+  --glass-strong: rgb(255 255 255 / 0.88);
+  --glass-edge: rgb(7 16 51 / 0.09);
   --glass-shine: rgb(255 255 255 / 0.75);
-  --ambient-a: rgb(14 102 112 / 0.1);
-  --ambient-b: rgb(224 160 60 / 0.08);
+  --ambient-a: rgb(34 81 255 / 0.09);
+  --ambient-b: rgb(34 81 255 / 0.05);
 
-  --shadow-1: 0 1px 2px rgb(18 32 42 / 0.06);
-  --shadow-2: 0 6px 20px -6px rgb(18 32 42 / 0.16), 0 2px 6px -2px rgb(18 32 42 / 0.08);
-  --shadow-3: 0 24px 60px -16px rgb(18 32 42 / 0.28), 0 8px 20px -8px rgb(18 32 42 / 0.12);
-  --overlay: rgb(10 20 26 / 0.32);
+  --shadow-1: 0 1px 2px rgb(7 16 51 / 0.06);
+  --shadow-2: 0 6px 20px -6px rgb(7 16 51 / 0.16), 0 2px 6px -2px rgb(7 16 51 / 0.08);
+  --shadow-3: 0 24px 60px -16px rgb(7 16 51 / 0.3), 0 8px 20px -8px rgb(7 16 51 / 0.12);
+  --overlay: rgb(7 16 51 / 0.36);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
   --canvas: #000000;
-  --surface: #0b0f11;
-  --surface-2: #111719;
-  --sunken: #050708;
-  --line: #1c2529;
-  --line-strong: #2c383d;
-  --ink: #e8eef0;
-  --ink-2: #b3c0c5;
-  --ink-3: #86969d;
+  --surface: #0a0f22;
+  --surface-2: #10172f;
+  --sunken: #04071a;
+  --line: #1a2244;
+  --line-strong: #2a3460;
+  --ink: #eef0fa;
+  --ink-2: #b7bedc;
+  --ink-3: #8c95bc;
 
-  --brand: #4fb8c1;
-  --brand-hover: #6ac6ce;
-  --brand-soft: rgb(79 184 193 / 0.14);
-  --brand-ink: #93dadf;
-  --on-brand: #00272b;
+  --brand: #7a96ff;
+  --brand-hover: #93aaff;
+  --brand-soft: rgb(122 150 255 / 0.15);
+  --brand-ink: #afc0ff;
+  --on-brand: #071033;
+  --marino: #050a20;
+  --marino-2: #0c1538;
 
   --amber: #f0b45a;
   --amber-fill: #d8952f;
@@ -74,22 +83,44 @@
   --danger-soft: rgb(242 121 107 / 0.14);
   --success: #5fcf8f;
   --success-soft: rgb(95 207 143 / 0.13);
-  --violet: #a79cf5;
-  --violet-soft: rgb(167 156 245 / 0.14);
-  --sky: #7db8ee;
-  --sky-soft: rgb(125 184 238 / 0.14);
+  --violet: #b4a9fb;
+  --violet-soft: rgb(180 169 251 / 0.14);
+  --sky: #6fb6f5;
+  --sky-soft: rgb(111 182 245 / 0.14);
 
-  --glass: rgb(14 19 22 / 0.62);
-  --glass-strong: rgb(14 19 22 / 0.86);
+  --glass: rgb(10 15 34 / 0.66);
+  --glass-strong: rgb(10 15 34 / 0.88);
   --glass-edge: rgb(255 255 255 / 0.08);
   --glass-shine: rgb(255 255 255 / 0.07);
-  --ambient-a: rgb(79 184 193 / 0.07);
-  --ambient-b: rgb(240 180 90 / 0.04);
+  --ambient-a: rgb(34 81 255 / 0.12);
+  --ambient-b: rgb(34 81 255 / 0.05);
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.6);
   --shadow-2: 0 8px 24px -8px rgb(0 0 0 / 0.8), 0 2px 6px -2px rgb(0 0 0 / 0.6);
   --shadow-3: 0 28px 70px -18px rgb(0 0 0 / 0.9), 0 8px 20px -8px rgb(0 0 0 / 0.7);
   --overlay: rgb(0 0 0 / 0.6);
+}
+
+/* Zona marino (barra lateral, cabecera del inicio): reinterpreta los tokens sobre fondo oscuro */
+.zona-marca {
+  color-scheme: dark;
+  --surface: rgb(255 255 255 / 0.06);
+  --surface-2: rgb(255 255 255 / 0.08);
+  --sunken: rgb(255 255 255 / 0.04);
+  --line: rgb(255 255 255 / 0.1);
+  --line-strong: rgb(255 255 255 / 0.18);
+  --ink: #ffffff;
+  --ink-2: #c3caeb;
+  --ink-3: #8d98c6;
+  --brand: #2251ff;
+  --brand-hover: #3d66ff;
+  --on-brand: #ffffff;
+  --brand-soft: rgb(255 255 255 / 0.1);
+  --brand-ink: #ffffff;
+  --danger: #ff9385;
+  --amber: #f5be6b;
+  background-color: var(--marino);
+  color: var(--ink);
 }
 
 @theme inline {
@@ -107,6 +138,8 @@
   --color-brand-soft: var(--brand-soft);
   --color-brand-ink: var(--brand-ink);
   --color-on-brand: var(--on-brand);
+  --color-marino: var(--marino);
+  --color-marino-2: var(--marino-2);
   --color-amber: var(--amber);
   --color-amber-fill: var(--amber-fill);
   --color-amber-soft: var(--amber-soft);
@@ -125,7 +158,7 @@
 }
 
 @theme {
-  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Poppins", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --text-2xs: 0.75rem;
   --text-2xs--line-height: 1rem;
@@ -198,7 +231,6 @@
   }
   body {
     @apply bg-canvas font-sans text-base text-ink antialiased;
-    font-feature-settings: "ss01", "cv11";
     min-height: 100dvh;
   }
   /* Luz ambiental detrás del marco: da al cristal algo que refractar */
@@ -273,9 +305,20 @@
 
   /* Voz de medida: condensada, tabular */
   .medida {
-    font-stretch: 80%;
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+  }
+
+  /* Esquina de la identidad Margube: tres esquinas amplias y una ajustada (abajo a la derecha) */
+  .esquina-margube {
+    border-radius: 28px 28px 8px 28px;
+  }
+
+  /* Aspa de la identidad visual: cuartos de círculo en mosaico */
+  .patron-aspa {
+    background-image: url("/marca/aspa.svg");
+    background-size: 96px 96px;
+    background-repeat: repeat;
   }
   .tabular {
     font-variant-numeric: tabular-nums;

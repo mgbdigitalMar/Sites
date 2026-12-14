@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FASE_INFO, faseDe, type Fase } from "@/lib/dominio";
+import { FASE_INFO, faseDe, UMBRAL_SUBSANAR, type Fase } from "@/lib/dominio";
 import type { ListaSlug } from "@/lib/listas";
 import { PLAZO_INFO, type EstadoPlazo } from "@/lib/plazos";
 import { cn, colorTono } from "@/lib/cn";
@@ -55,13 +55,32 @@ export function GlifoFase({ fase, className }: { fase: Fase; className?: string 
   );
 }
 
-/** Progreso tal como está en la lista, con el glifo de su fase */
-export function ProgresoChip({ lista, progreso, className }: { lista: ListaSlug; progreso: string | null; className?: string }) {
-  if (!progreso) return <span className={cn("text-xs text-ink-3", className)}>Sin progreso</span>;
+/**
+ * «Pend. subsanar» es un solo estado: esta insignia indica si lleva más o menos de
+ * 3 días laborables en él (sustituye a las dos opciones manuales de SharePoint).
+ */
+export function InsigniaSubsanar({ dias }: { dias: number | null | undefined }) {
+  if (dias === null || dias === undefined) return null;
+  const mas = dias > UMBRAL_SUBSANAR;
+  return (
+    <span
+      className={cn("inline-flex h-5 shrink-0 items-center rounded-sm px-1.5 text-2xs font-semibold tabular whitespace-nowrap", mas ? "bg-amber-soft text-amber" : "bg-sky-soft text-sky")}
+      title={`${dias} ${dias === 1 ? "día laborable" : "días laborables"} en este estado`}
+    >
+      {mas ? "+3 días" : "−3 días"}
+      <span className="sr-only"> ({dias} días laborables)</span>
+    </span>
+  );
+}
+
+/** Estado tal como está en la lista, con el glifo de su fase */
+export function ProgresoChip({ lista, progreso, className, diasSubsanar }: { lista: ListaSlug; progreso: string | null; className?: string; diasSubsanar?: number | null }) {
+  if (!progreso) return <span className={cn("text-xs text-ink-3", className)}>Sin estado</span>;
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink-2", className)} title={progreso}>
       <GlifoFase fase={faseDe(lista, progreso)} />
       <span className="truncate">{progreso}</span>
+      <InsigniaSubsanar dias={diasSubsanar} />
     </span>
   );
 }

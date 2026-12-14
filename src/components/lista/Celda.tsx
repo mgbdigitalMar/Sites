@@ -1,12 +1,25 @@
+"use client";
+
+import { ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formato, numero } from "@/lib/fechas";
 import type { Campo, ListaSlug } from "@/lib/listas";
 import type { PersonaRef, Valor } from "@/lib/tipos";
 import { Avatar, EtiquetaOpcion, GrupoAvatares, PrioridadIndicador, ProgresoChip } from "../ui/display";
 import { nivelPrioridad } from "@/lib/dominio";
+import { ui$ } from "../estado/preferencias";
+
+const moneda = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
+
+/** Número con el formato del campo (importe en euros, porcentaje…) */
+export function formatoNumero(campo: Campo, n: number) {
+  if (campo.formato === "moneda") return moneda.format(n);
+  if (campo.formato === "porcentaje") return `${numero.format(n)} %`;
+  return numero.format(n);
+}
 
 /** Contenido de una celda según el tipo de campo, con los formatos de la lista original */
-export function Celda({ lista, campo, valor, hoy }: { lista: ListaSlug; campo: Campo; valor: Valor; hoy: string }) {
+export function Celda({ lista, campo, valor, hoy, diasSubsanar }: { lista: ListaSlug; campo: Campo; valor: Valor; hoy: string; diasSubsanar?: number | null }) {
   if (campo.formato === "venceHoy") {
     // Formato de la vista original: resaltado si la fecha es hoy
     const esHoy = valor === hoy;
@@ -30,7 +43,7 @@ export function Celda({ lista, campo, valor, hoy }: { lista: ListaSlug; campo: C
     case "fecha":
       return <span className="tabular whitespace-nowrap text-ink-2">{formato.numerica(valor as string)}</span>;
     case "numero":
-      return <span className="tabular">{numero.format(valor as number)}</span>;
+      return <span className="tabular whitespace-nowrap">{formatoNumero(campo, valor as number)}</span>;
     case "sino":
       return (
         <span className={cn("inline-flex h-5 items-center rounded-sm px-1.5 text-2xs font-medium", valor ? "bg-success-soft text-success" : "bg-sunken text-ink-3")}>
@@ -38,9 +51,38 @@ export function Celda({ lista, campo, valor, hoy }: { lista: ListaSlug; campo: C
         </span>
       );
     case "opcion":
-      if (campo.clave === "progreso") return <ProgresoChip lista={lista} progreso={valor as string} />;
+      if (campo.clave === "progreso") return <ProgresoChip lista={lista} progreso={valor as string} diasSubsanar={diasSubsanar} />;
       if (campo.clave === "prioridad") return <PrioridadIndicador prioridad={valor as string} nivel={nivelPrioridad(valor as string)} conTexto />;
       return <EtiquetaOpcion valor={valor as string} indice={campo.opciones?.indexOf(valor as string) ?? -1} />;
+    case "cliente":
+      return <span className="block truncate font-medium" title={String(valor)}>{String(valor)}</span>;
+    case "etiquetas":
+      return (
+        <span className="flex flex-wrap gap-1">
+          {(valor as string[]).map((e) => (
+            <span key={e} className={cn("inline-flex h-5 items-center rounded-sm px-1.5 text-2xs font-semibold whitespace-nowrap", /incidencia/i.test(e) ? "bg-danger-soft text-danger" : "bg-violet-soft text-violet")}>
+              {e}
+            </span>
+          ))}
+        </span>
+      );
+    case "vinculo": {
+      const v = valor as PersonaRef;
+      return (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (campo.destino) ui$.abrir(campo.destino, v.id);
+          }}
+          className="inline-flex max-w-full items-center gap-1 rounded-sm text-xs font-medium text-brand hover:underline"
+          title={`Abrir ${v.nombre}`}
+        >
+          <span className="truncate">{v.nombre}</span>
+          <ArrowUpRight className="size-3.5 shrink-0" aria-hidden />
+        </button>
+      );
+    }
     case "persona":
       return <Avatar nombre={(valor as PersonaRef).nombre} conNombre tamano={22} />;
     case "personas": {
@@ -68,7 +110,9 @@ export function Celda({ lista, campo, valor, hoy }: { lista: ListaSlug; campo: C
 export function textoValor(campo: Campo, valor: Valor): string {
   if (valor === null || valor === undefined) return "";
   if (campo.tipo === "personas") return (valor as PersonaRef[]).map((p) => p.nombre).join("; ");
-  if (campo.tipo === "persona") return (valor as PersonaRef).nombre;
+  if (campo.tipo === "persona" || campo.tipo === "vinculo") return (valor as PersonaRef).nombre;
+  if (campo.tipo === "etiquetas") return (valor as string[]).join("; ");
+  if (campo.tipo === "sino") return valor ? "Sí" : "No";
   return String(valor);
 }
 
@@ -90,13 +134,17 @@ export function anchoColumna(campo: Campo): string {
     case "persona":
       return "min-w-[11rem] max-w-[15rem]";
     case "opcion":
-      return "min-w-[9rem] max-w-[15rem]";
+      return campo.clave === "progreso" ? "min-w-[12rem] max-w-[17rem]" : "min-w-[9rem] max-w-[15rem]";
+    case "cliente":
+    case "etiquetas":
+    case "vinculo":
+      return "min-w-[10rem] max-w-[18rem]";
     case "fecha":
       return "min-w-[7.5rem]";
     case "numero":
     case "sino":
       return "min-w-[6rem]";
     default:
-      return campo.clave === "title" ? "min-w-[14rem] max-w-[22rem]" : "min-w-[8.5rem] max-w-[16rem]";
+      return campo.clave === "codigo" || campo.clave === "numeroExpediente" ? "min-w-[16rem] max-w-[24rem]" : "min-w-[8.5rem] max-w-[16rem]";
   }
 }

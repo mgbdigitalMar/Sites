@@ -2,7 +2,7 @@
 
 import { Command } from "cmdk";
 import { Dialog as RDialog } from "radix-ui";
-import { Moon, Plus, Search, Store, Sun } from "lucide-react";
+import { Moon, Plus, Search, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LISTA_CORTA } from "@/lib/dominio";
@@ -10,7 +10,7 @@ import { LISTAS } from "@/lib/listas";
 import { useDatos } from "../estado/Datos";
 import { preferencias, ui$, useUI } from "../estado/preferencias";
 import { GlifoFase, Monograma } from "../ui/display";
-import { SECCIONES } from "./navegacion";
+import { seccionesPara } from "./navegacion";
 import { useOscuro } from "./useOscuro";
 
 const claseElemento =
@@ -19,7 +19,8 @@ const claseElemento =
 /** Paleta de comandos (Ctrl/⌘+K). Se abre muchas veces al día con el teclado, así que aparece sin animación. */
 export function PaletaComandos() {
   const abierta = useUI((u) => u.paleta);
-  const { items, clientes } = useDatos();
+  const { items, clientes, permisos } = useDatos();
+  const secciones = seccionesPara(permisos);
   const oscuro = useOscuro();
   const router = useRouter();
   const [busqueda, setBusqueda] = useState("");
@@ -52,7 +53,7 @@ export function PaletaComandos() {
             <Command.List className="max-h-[min(26rem,60dvh)] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-2xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3">
               <Command.Empty className="px-4 py-10 text-center text-sm text-ink-3">Sin resultados para «{busqueda}».</Command.Empty>
               <Command.Group heading="Acciones">
-                {LISTAS.map((l) => (
+                {LISTAS.filter((l) => permisos.crear(l.slug)).map((l) => (
                   <Command.Item key={l.slug} className={claseElemento} onSelect={() => ejecutar(() => ui$.crear(l.slug))} keywords={["crear", "nuevo", "nueva"]}>
                     <Plus /> Nuevo elemento en {l.titulo}
                   </Command.Item>
@@ -60,12 +61,9 @@ export function PaletaComandos() {
                 <Command.Item className={claseElemento} onSelect={() => ejecutar(() => preferencias({ tema: oscuro ? "claro" : "oscuro" }))} keywords={["tema", "oscuro", "claro"]}>
                   {oscuro ? <Sun /> : <Moon />} Cambiar a tema {oscuro ? "claro" : "oscuro"}
                 </Command.Item>
-                <Command.Item className={claseElemento} onSelect={() => ejecutar(() => router.push("/portal"))} keywords={["portal", "cliente"]}>
-                  <Store /> Ver portal de cliente (demostración)
-                </Command.Item>
               </Command.Group>
               <Command.Group heading="Ir a">
-                {SECCIONES.map((s) => (
+                {secciones.map((s) => (
                   <Command.Item key={s.ruta} className={claseElemento} onSelect={() => ejecutar(() => router.push(s.ruta))}>
                     <s.icono /> {s.nombre}
                   </Command.Item>
@@ -76,7 +74,7 @@ export function PaletaComandos() {
                   {items.map((it) => (
                     <Command.Item
                       key={`${it.lista}:${it.id}`}
-                      value={`${it.codigo} ${it.titulo} ${it.cliente ?? ""} ${it.expediente ?? ""}`}
+                      value={`${it.codigo} ${it.titulo} ${it.cliente ?? ""} ${it.vinculo?.codigo ?? ""} ${it.tipoFicha ?? ""}`}
                       className={claseElemento}
                       onSelect={() => ejecutar(() => ui$.abrir(it.lista, it.id))}
                     >

@@ -71,7 +71,7 @@ export function calcularPlazo(it: Item, hoy: FechaISO, festivos: ReadonlySet<Fec
 
   let contratados = 0;
   let consumidos = 0;
-  let finPrevista: FechaISO | null = it.finPrevista;
+  let finPrevista: FechaISO | null = null;
   if (medible) {
     contratados = it.diasTrabajo!;
     const corte = cerrada(it.fase) && it.finalizado ? it.finalizado : hoy;

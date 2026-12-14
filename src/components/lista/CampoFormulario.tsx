@@ -13,33 +13,50 @@ import { Popover } from "../ui/overlays";
 const VACIO = "__vacio__";
 
 /** Campos que ocupan las dos columnas del formulario */
-export const campoAncho = (c: Campo) => c.tipo === "textoLargo" || c.tipo === "personas" || c.clave === "title";
+export const campoAncho = (c: Campo) =>
+  c.tipo === "textoLargo" || c.tipo === "personas" || c.tipo === "etiquetas" || c.clave === "codigo" || c.clave === "numeroExpediente";
 
-export function CampoFormulario({ campo, valor, personas, onCambio, error }: {
+export interface ClienteOpcion {
+  nombre: string;
+  activo: boolean;
+}
+
+export function CampoFormulario({ campo, valor, personas, clientes, onCambio, error, deshabilitado = false }: {
   campo: Campo;
   valor: ValorFormulario;
   personas: PersonaRef[];
+  clientes: ClienteOpcion[];
   onCambio: (valor: ValorFormulario) => void;
   error?: string;
+  /** El rol del usuario no permite editarlo */
+  deshabilitado?: boolean;
 }) {
   const id = `campo-${campo.clave}`;
+  const idAyuda = campo.ayuda ? `${id}-ayuda` : undefined;
   return (
     <div className={cn("flex min-w-0 flex-col gap-1.5", campoAncho(campo) && "sm:col-span-2")}>
       <label htmlFor={id} className="text-xs font-medium text-ink-2">
         {campo.etiqueta}
-        {campo.obligatorio && <span className="text-danger" aria-hidden> *</span>}
+        {campo.obligatorio && !deshabilitado && <span className="text-danger" aria-hidden> *</span>}
       </label>
-      <Entrada id={id} campo={campo} valor={valor} personas={personas} onCambio={onCambio} invalido={!!error} />
-      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+      <fieldset disabled={deshabilitado} className="contents" aria-describedby={idAyuda}>
+        <Entrada id={id} campo={campo} valor={valor} personas={personas} clientes={clientes} onCambio={onCambio} invalido={!!error} />
+      </fieldset>
+      {error ? (
+        <p role="alert" className="text-xs text-danger">{error}</p>
+      ) : (
+        campo.ayuda && !deshabilitado && <p id={idAyuda} className="text-2xs text-ink-3">{campo.ayuda}</p>
+      )}
     </div>
   );
 }
 
-function Entrada({ id, campo, valor, personas, onCambio, invalido }: {
+function Entrada({ id, campo, valor, personas, clientes, onCambio, invalido }: {
   id: string;
   campo: Campo;
   valor: ValorFormulario;
   personas: PersonaRef[];
+  clientes: ClienteOpcion[];
   onCambio: (valor: ValorFormulario) => void;
   invalido: boolean;
 }) {
@@ -65,8 +82,10 @@ function Entrada({ id, campo, valor, personas, onCambio, invalido }: {
           id={id}
           name={campo.clave}
           type="number"
-          step="any"
-          inputMode="decimal"
+          step={campo.entero ? 1 : "any"}
+          min={0}
+          max={campo.formato === "porcentaje" ? 100 : undefined}
+          inputMode={campo.entero ? "numeric" : "decimal"}
           className="tabular"
           value={valor === null || valor === undefined ? "" : String(valor)}
           onChange={(e) => onCambio(e.target.value)}
@@ -90,6 +109,45 @@ function Entrada({ id, campo, valor, personas, onCambio, invalido }: {
           opciones={[{ valor: VACIO, etiqueta: "(en blanco)" }, ...(campo.opciones ?? []).map((o) => ({ valor: o, etiqueta: o }))]}
         />
       );
+    case "cliente": {
+      // Activos más el actual, aunque se haya dado de baja
+      const lista = clientes.filter((c) => c.activo || c.nombre === valor);
+      return (
+        <Select
+          id={id}
+          valor={(valor as string) || VACIO}
+          onCambio={(v) => onCambio(v === VACIO ? null : v)}
+          opciones={[{ valor: VACIO, etiqueta: "(sin cliente)" }, ...lista.map((c) => ({ valor: c.nombre, etiqueta: c.nombre }))]}
+        />
+      );
+    }
+    case "etiquetas": {
+      const elegidas = (valor as string[] | null) ?? [];
+      return (
+        <div id={id} role="group" aria-label={campo.etiqueta} className="flex flex-wrap gap-1.5">
+          {(campo.opciones ?? []).map((o) => {
+            const activa = elegidas.includes(o);
+            return (
+              <button
+                key={o}
+                type="button"
+                aria-pressed={activa}
+                onClick={() => onCambio(activa ? elegidas.filter((x) => x !== o) : [...elegidas, o])}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-60",
+                  activa ? "border-brand bg-brand-soft text-brand-ink" : "border-line-strong bg-surface text-ink-2 hover:border-ink-3/50",
+                )}
+              >
+                {activa && <Check className="size-3.5" aria-hidden />}
+                {o}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    case "vinculo":
+      return null;
     case "persona":
       return (
         <Select

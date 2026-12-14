@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { cerrada, PROGRESO_PAUSA, type Item } from "@/lib/dominio";
 import { diaSemana, formato, mayuscula } from "@/lib/fechas";
 import { PLAZO_INFO, type EstadoPlazo, type Plazo } from "@/lib/plazos";
+import { puedeEditarCampo } from "@/lib/permisos";
 import { useDatos } from "../estado/Datos";
 import { ui$ } from "../estado/preferencias";
 import { LeyendaRegla, ReglaPlazo } from "../ReglaPlazo";
@@ -22,7 +23,7 @@ const ORDEN_RIESGO: Record<EstadoPlazo, number> = { vencido: 0, ajustado: 1, pau
 export function Plazos() {
   const { items, plazoDe } = useDatos();
   const [filtro, setFiltro] = useState<Filtro>("abiertos");
-  const verificaciones = useMemo(() => items.filter((it) => it.lista === "seguimiento-verificacion"), [items]);
+  const verificaciones = useMemo(() => items.filter((it) => it.lista === "expedientes"), [items]);
 
   const cuenta = useMemo(() => {
     const c = Object.fromEntries((Object.keys(PLAZO_INFO) as EstadoPlazo[]).map((e) => [e, 0])) as Record<EstadoPlazo, number>;
@@ -48,7 +49,7 @@ export function Plazos() {
   return (
     <Pagina
       titulo="Plazos"
-      descripcion="Días laborables de trabajo de cada verificación: consumidos, en pausa y restantes. Pausar y reanudar actualiza «Progreso», «FechaPausa», «DiasPausados» y «FechaFinPrevista» en la lista."
+      descripcion="Días laborables de trabajo de cada verificación: consumidos, en pausa y restantes. Pausar y reanudar actualiza el estado, la fecha de pausa, los días pausados y el vencimiento."
     >
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-8">
@@ -89,10 +90,31 @@ export function Plazos() {
 
         <aside className="space-y-5">
           <ComoSeCalcula />
-          <Festivos />
+          <FestivosSegunRol />
         </aside>
       </div>
     </Pagina>
+  );
+}
+
+/** Solo administración y coordinación modifican los festivos; el resto los consulta */
+function FestivosSegunRol() {
+  const { permisos, festivos, hoy } = useDatos();
+  if (permisos.gestion) return <Festivos />;
+  const proximos = festivos.filter((f) => f.fecha >= hoy).slice(0, 8);
+  return (
+    <Card>
+      <CardHeader titulo="Próximos festivos" descripcion="No cuentan como días laborables." />
+      <ul className="space-y-1.5 px-5 pb-5 text-sm">
+        {proximos.length === 0 && <li className="text-ink-3">No hay festivos próximos registrados.</li>}
+        {proximos.map((f) => (
+          <li key={f.fecha} className="flex gap-3">
+            <span className="tabular w-24 shrink-0 font-medium">{formato.corta(f.fecha)}</span>
+            <span className="truncate text-ink-2">{f.nombre || mayuscula(formato.diaSemana(f.fecha))}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -107,7 +129,7 @@ function Dato({ titulo, children, className }: { titulo: string; children: React
 
 /** Selector de días de trabajo: agrupa los clics y guarda al dejar de pulsar */
 function DiasTrabajo({ item }: { item: Item }) {
-  const { acciones } = useDatos();
+  const { acciones, permisos } = useDatos();
   const [valor, setValor] = useState(item.diasTrabajo ?? 0);
   const temporizador = useRef<number | undefined>(undefined);
   useEffect(() => setValor(item.diasTrabajo ?? 0), [item.diasTrabajo]);
@@ -123,7 +145,7 @@ function DiasTrabajo({ item }: { item: Item }) {
   return (
     <div>
       <dt className="text-2xs text-ink-3" id={id}>
-        DiasTrabajo
+        Días de trabajo
       </dt>
       <dd className="mt-0.5">
         <span role="group" aria-labelledby={id} className="inline-flex items-center rounded-md border border-line-strong">
@@ -143,7 +165,7 @@ function DiasTrabajo({ item }: { item: Item }) {
 }
 
 function FilaPlazo({ item: it, plazo }: { item: Item; plazo: Plazo }) {
-  const { acciones } = useDatos();
+  const { acciones, permisos } = useDatos();
   const cerrado = cerrada(it.fase);
   const { pausa, reanudar } = PROGRESO_PAUSA[it.lista];
   return (
@@ -154,8 +176,8 @@ function FilaPlazo({ item: it, plazo }: { item: Item; plazo: Plazo }) {
             {it.titulo}
           </button>
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-ink-3">
-            <span className="tabular">{it.codigo}</span>
-            {it.expediente && <span>· Exp. {it.expediente}</span>}
+            {it.tipoFicha && <span className="tabular">{it.tipoFicha}</span>}
+            {it.vinculo && <span>· Pre. {it.vinculo.codigo}</span>}
             {it.cliente && <span className="truncate">· {it.cliente}</span>}
           </p>
         </div>
@@ -168,9 +190,9 @@ function FilaPlazo({ item: it, plazo }: { item: Item; plazo: Plazo }) {
           <ReglaPlazo plazo={plazo} className="mt-4" />
           <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-4 sm:grid-cols-3 lg:grid-cols-6">
             <Dato titulo="Fecha de inicio">{formato.corta(it.inicio!)}</Dato>
-            {cerrado ? <Dato titulo="DiasTrabajo">{it.diasTrabajo}</Dato> : <DiasTrabajo item={it} />}
+            {cerrado || !puedeEditarCampo(permisos.editables(it.lista, it), "diasTrabajo") ? <Dato titulo="Días de trabajo">{it.diasTrabajo}</Dato> : <DiasTrabajo item={it} />}
             <Dato titulo="Consumidos">{plazo.consumidos}</Dato>
-            <Dato titulo="DiasPausados">
+            <Dato titulo="Días pausados">
               <span className={cn(plazo.pausados > 0 && "text-amber")}>{plazo.pausados}</span>
               {plazo.pausaAbierta > 0 && <span className="block text-2xs font-normal text-ink-3">{plazo.pausaAbierta} de la pausa actual</span>}
             </Dato>
@@ -191,7 +213,7 @@ function FilaPlazo({ item: it, plazo }: { item: Item; plazo: Plazo }) {
         </>
       ) : (
         <p className="mt-3 rounded-md bg-sunken px-3 py-2 text-xs text-ink-2">
-          Para medir el plazo, complete <span className="font-medium">Fecha de inicio</span> y <span className="font-medium">DiasTrabajo</span> en el elemento.
+          Para medir el plazo, completa la <span className="font-medium">fecha de inicio</span> y los <span className="font-medium">días de trabajo</span> en el elemento.
         </p>
       )}
 
@@ -204,7 +226,7 @@ function FilaPlazo({ item: it, plazo }: { item: Item; plazo: Plazo }) {
               Completar datos
             </Button>
           )}
-          {it.fase === "parado" ? (
+          {!puedeEditarCampo(permisos.editables(it.lista, it), "progreso") ? null : it.fase === "parado" ? (
             <Button tamano="sm" icono={<Play />} onClick={() => acciones.cambiarProgreso(it.lista, [it.id], reanudar, { aviso: `«${it.titulo}» reanudado («${reanudar}»)` })}>
               Reanudar hoy
             </Button>
@@ -233,7 +255,7 @@ function VencimientosPreacuerdo() {
   const lista = useMemo(
     () =>
       items
-        .filter((it) => it.lista === "seguimiento-preacuerdo" && !cerrada(it.fase) && it.vencimiento)
+        .filter((it) => it.lista === "preacuerdos" && !cerrada(it.fase) && it.vencimiento)
         .sort((a, b) => a.vencimiento!.localeCompare(b.vencimiento!))
         .slice(0, 12),
     [items],
@@ -244,7 +266,7 @@ function VencimientosPreacuerdo() {
         titulo="Preacuerdo · próximos vencimientos"
         descripcion="Peticiones abiertas por fecha de vencimiento (esta lista no lleva días de trabajo)"
         accion={
-          <Link href="/listas/seguimiento-preacuerdo?vista=calendario" className="text-xs font-medium text-brand hover:underline">
+          <Link href="/listas/preacuerdos?vista=calendario" className="text-xs font-medium text-brand hover:underline">
             Ver en calendario
           </Link>
         }
@@ -289,8 +311,8 @@ function ComoSeCalcula() {
         {[
           ["Días laborables", "De lunes a viernes, sin los festivos de la lista de abajo."],
           ["Consumidos", "Laborables desde la «Fecha de inicio» hasta hoy (o hasta la fecha de finalizado), menos los días en pausa."],
-          ["Pausas", "Al pasar a «Parado» se guarda la «FechaPausa». Al reanudar, sus laborables se suman a «DiasPausados»."],
-          ["Fin previsto", "El laborable en que se agotan «DiasTrabajo» contando desde el inicio, desplazado por los días en pausa. Se guarda en «FechaFinPrevista»."],
+          ["Pausas", "Al pasar a «Parado» se guarda la fecha de pausa. Al reanudar, sus laborables se suman a «Días pausados»."],
+          ["Vencimiento", "El laborable en que se agotan los días de trabajo contando desde el inicio, desplazado por los días en pausa. Se recalcula al guardar."],
           ["Estado", "Vencido si se pasó el vencimiento o los días de trabajo; ajustado si quedan 3 días o menos o el fin previsto supera el vencimiento."],
         ].map(([t, d], i) => (
           <li key={t} className="flex gap-3">

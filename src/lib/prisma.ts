@@ -9,9 +9,11 @@ function crearCliente() {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 }
 
-// En desarrollo el cliente se reutiliza entre recargas; si se regeneró con modelos nuevos
-// (p. ej. tras una migración), el guardado ya no los tiene y hay que crear uno nuevo.
-const guardado = globalParaPrisma.prisma;
-export const prisma = guardado && "festivo" in guardado ? guardado : crearCliente();
+// En desarrollo el cliente se reutiliza entre recargas. Si se regeneró (p. ej. tras una
+// migración), su clase ya no es la del módulo recién cargado y hay que crear uno nuevo.
+const guardado: { $disconnect(): Promise<void> } | undefined = globalParaPrisma.prisma;
+const vigente = guardado instanceof PrismaClient;
+if (guardado && !vigente) void guardado.$disconnect().catch(() => {});
+export const prisma = vigente ? (guardado as PrismaClient) : crearCliente();
 
 if (process.env.NODE_ENV !== "production") globalParaPrisma.prisma = prisma;

@@ -27,7 +27,8 @@ import { obtenerCampo, type Lista } from "@/lib/listas";
 import { useDatos } from "../estado/Datos";
 import { ui$ } from "../estado/preferencias";
 import { IconButton } from "../ui/base";
-import { GlifoFase, GrupoAvatares, PlazoBadge, PrioridadIndicador } from "../ui/display";
+import { GlifoFase, GrupoAvatares, InsigniaSubsanar, PlazoBadge, PrioridadIndicador } from "../ui/display";
+import { puedeEditarCampo } from "@/lib/permisos";
 import { Dropdown, type ElementoMenu } from "../ui/overlays";
 
 const PREFIJO = "col:";
@@ -189,7 +190,9 @@ function Columna({ lista, progreso, items, arrastrando, opciones, onMover }: {
 }
 
 function Tarjeta({ item: it, opciones, onMover }: { item: Item; opciones: readonly string[]; onMover: (it: Item, progreso: string) => void }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: String(it.id) });
+  const { permisos } = useDatos();
+  const movible = puedeEditarCampo(permisos.editables(it.lista, it), "progreso");
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: String(it.id), disabled: !movible });
   const menu: ElementoMenu[] = opciones
     .filter((o) => o !== it.progreso)
     .map((o) => ({ etiqueta: o, icono: <GlifoFase fase={faseDe(it.lista, o)} />, alSeleccionar: () => onMover(it, o) }));
@@ -213,8 +216,9 @@ function Tarjeta({ item: it, opciones, onMover }: { item: Item; opciones: readon
         onClick={() => Date.now() - finArrastre > 250 && ui$.abrir(it.lista, it.id)}
         className={cn("touch-manipulation rounded-md outline-offset-2", isDragging && "opacity-40")}
       >
-        <ContenidoTarjeta item={it} className="cursor-grab" />
+        <ContenidoTarjeta item={it} className={movible ? "cursor-grab" : "cursor-pointer"} />
       </div>
+      {movible && (
       <div className="absolute top-1.5 right-1.5">
         <Dropdown
           titulo="Mover a"
@@ -226,22 +230,25 @@ function Tarjeta({ item: it, opciones, onMover }: { item: Item; opciones: readon
           }
         />
       </div>
+      )}
     </li>
   );
 }
 
 function ContenidoTarjeta({ item: it, className }: { item: Item; className?: string }) {
-  const { plazoDe, hoy } = useDatos();
+  const { plazoDe, hoy, diasSubsanar } = useDatos();
   const p = plazoDe(it);
+  const subsanar = diasSubsanar(it);
   const avance = p.medible && p.contratados ? Math.min(100, (p.consumidos / p.contratados) * 100) : null;
   return (
     <div className={cn("rounded-md border border-line bg-surface p-3 pr-9 shadow-e1 transition-[border-color,box-shadow] duration-150 hover:border-line-strong", className)}>
       <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
         {it.prioridad && <PrioridadIndicador prioridad={it.prioridad} nivel={it.nivel} />}
-        <span className="tabular">{it.codigo}</span>
-        {it.expediente && <span className="truncate">· {it.expediente}</span>}
+        {it.tipoFicha && <span className="tabular">{it.tipoFicha}</span>}
+        {it.equipo && <span className="truncate">· {it.equipo}</span>}
+        {it.vinculo && <span className="truncate" title={`Vinculado con ${it.vinculo.codigo}`}>· ↔ {it.vinculo.lista === "expedientes" ? "Exp." : "Pre."}</span>}
       </div>
-      <p className="mt-1.5 line-clamp-2 text-sm leading-snug font-medium">{it.titulo}</p>
+      <p className="mt-1.5 line-clamp-2 text-sm leading-snug font-medium break-all" title={it.titulo}>{it.titulo}</p>
       {it.cliente && <p className="mt-1 truncate text-xs text-ink-3">{it.cliente}</p>}
       {avance !== null && !cerrada(it.fase) && (
         <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-sunken" aria-hidden>
@@ -249,6 +256,7 @@ function ContenidoTarjeta({ item: it, className }: { item: Item; className?: str
         </div>
       )}
       <div className="mt-2.5 flex items-center gap-2 text-xs">
+        {subsanar !== null && <InsigniaSubsanar dias={subsanar} />}
         {p.estado !== "en-plazo" && p.estado !== "cerrado" && p.estado !== "sin-plazo" && <PlazoBadge estado={p.estado} />}
         {it.vencimiento && (
           <span className={cn("tabular whitespace-nowrap", cerrada(it.fase) ? "text-ink-3" : it.vencimiento < hoy ? "text-danger" : it.vencimiento === hoy ? "font-semibold text-danger" : "text-ink-2")}>
